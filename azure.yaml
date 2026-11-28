@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+
+infra:
+    provider: microsoft.foundry
+name: job-apply
+services:
+    apallineni-0154:
+        endpoint: https://apallineni-0154-resource.services.ai.azure.com/api/projects/apallineni-0154
+        host: azure.ai.project
+    job-apply-career-agent-v1:
+        codeConfiguration:
+            dependencyResolution: remote_build
+            entryPoint: -m langchain_azure_ai.agents.hosting.run --protocol responses
+            runtime: python_3_14
+        container:
+            resources:
+                cpu: "0.5"
+                memory: 1Gi
+        env:
+            AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME}
+        host: azure.ai.agent
+        kind: hosted
+        language: python
+        name: job-apply-career-agent-v1
+        project: .
+        protocols:
+            - protocol: responses
+              version: 2.0.0
+        startupCommand: python -m langchain_azure_ai.agents.hosting.run --protocol responses
+        uses:
+            - apallineni-0154

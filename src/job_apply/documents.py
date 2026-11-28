@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -51,6 +52,8 @@ def profile_to_markdown(profile: CandidateProfile) -> str:
     contact = " | ".join(filter(None, [profile.location, profile.phone, profile.email]))
     if contact:
         lines.extend(["", contact])
+    if profile.headline:
+        lines.extend(["", f"*{profile.headline}*"])
     if profile.summary:
         lines.extend(["", "## Professional Summary", "", profile.summary])
     if profile.skills:
@@ -73,6 +76,91 @@ def profile_to_markdown(profile: CandidateProfile) -> str:
             credential = item.credential + (f", {item.field}" if item.field else "")
             lines.append(f"- {item.institution} — {credential}")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _plain_markdown_inline(text: str) -> str:
+    text = re.sub(r"!\[([^]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^]]+)\]\(([^)]+)\)", r"\1 (\2)", text)
+    text = re.sub(r"<((?:https?://|mailto:)[^>]+)>", r"\1", text)
+    text = re.sub(r"~~([^~]+)~~", r"\1", text)
+    text = re.sub(
+        r"\*\*([^*]+)\*\*|__([^_]+)__",
+        lambda match: match.group(1) or match.group(2),
+        text,
+    )
+    text = re.sub(
+        r"(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)",
+        lambda match: match.group(1) or match.group(2),
+        text,
+    )
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    return re.sub(r"\\([\\`*_{}\[\]()#+.!|>~-])", r"\1", text)
+
+
+def _markdown_blocks(markdown: str) -> list[tuple[str, str]]:
+    blocks: list[tuple[str, str]] = []
+    for line in markdown.splitlines():
+        content = line.strip()
+        if content.startswith("```"):
+            continue
+        if not content:
+            blocks.append(("blank", ""))
+        elif content.startswith("### "):
+            blocks.append(("heading3", _plain_markdown_inline(content[4:])))
+        elif content.startswith("## "):
+            blocks.append(("heading2", _plain_markdown_inline(content[3:])))
+        elif content.startswith("# "):
+            blocks.append(("heading1", _plain_markdown_inline(content[2:])))
+        elif re.match(r"^(?:[-*+] |\d+[.)] )", content):
+            bullet = re.sub(r"^(?:[-*+] |\d+[.)] )", "", content)
+            blocks.append(("bullet", _plain_markdown_inline(bullet)))
+        elif content.startswith("> "):
+            blocks.append(("body", _plain_markdown_inline(content[2:])))
+        elif re.fullmatch(r"(?:[-*_]\s*){3,}", content):
+            continue
+        else:
+            blocks.append(("body", _plain_markdown_inline(content)))
+    return blocks
+
+
+def export_markdown_docx(markdown: str, output_path: Path) -> Path:
+    output = output_path.resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    document = Document()
+    for kind, text in _markdown_blocks(markdown):
+        if kind.startswith("heading"):
+            document.add_heading(text, level=int(kind[-1]))
+        elif kind == "bullet":
+            document.add_paragraph(text, style="List Bullet")
+        else:
+            document.add_paragraph(text)
+    document.save(output)
+    return output
+
+
+def export_markdown_pdf(markdown: str, output_path: Path) -> Path:
+    output = output_path.resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    styles = _pdf_styles(CLASSIC_ATS)
+    story = []
+    for kind, text in _markdown_blocks(markdown):
+        if kind == "heading1":
+            story.append(Paragraph(escape(text), styles["name"]))
+        elif kind in {"heading2", "heading3"}:
+            story.append(Paragraph(escape(text), styles["section"]))
+        elif kind == "bullet":
+            story.append(ListFlowable(
+                [ListItem(Paragraph(escape(text), styles["body"]))],
+                bulletType="bullet",
+                leftIndent=CLASSIC_ATS.bullet_left_indent_in * inch,
+            ))
+        elif kind == "blank":
+            story.append(Spacer(1, 4))
+        else:
+            story.append(Paragraph(escape(text), styles["body"]))
+    document = SimpleDocTemplate(str(output), pagesize=LETTER)
+    document.build(story)
+    return output
 
 
 def _font(run, design: ResumeDesign, size: float, *, bold=False, italic=False) -> None:
@@ -160,6 +248,11 @@ def export_docx(
         contact.alignment = WD_ALIGN_PARAGRAPH.CENTER
         contact.paragraph_format.space_after = Pt(2)
         _font(contact.add_run(contact_text), design, design.contact_size_pt)
+    if profile.headline:
+        headline = document.add_paragraph()
+        headline.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        headline.paragraph_format.space_after = Pt(2)
+        _font(headline.add_run(profile.headline), design, design.role_size_pt, italic=True)
     if profile.summary:
         _section_heading(document, "Professional Summary", design)
         _body_paragraph(document, profile.summary, design)
@@ -243,6 +336,8 @@ def export_pdf(
     contact = " | ".join(filter(None, [profile.location, profile.phone, profile.email]))
     if contact:
         story.append(Paragraph(escape(contact), styles["contact"]))
+    if profile.headline:
+        story.append(Paragraph(escape(profile.headline), styles["role"]))
 
     def section(title: str) -> None:
         story.append(Paragraph(escape(title.upper()), styles["section"]))

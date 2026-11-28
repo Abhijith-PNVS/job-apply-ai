@@ -7,7 +7,14 @@ from job_apply.candidate import (
     Education,
     Experience,
 )
-from job_apply.documents import export_docx, export_pdf, profile_to_markdown, read_resume
+from job_apply.documents import (
+    export_docx,
+    export_markdown_docx,
+    export_markdown_pdf,
+    export_pdf,
+    profile_to_markdown,
+    read_resume,
+)
 from job_apply.resume_design import CLASSIC_ATS, DENSE_BACKEND
 from job_apply.star import StarBullet
 
@@ -63,8 +70,32 @@ def test_docx_and_pdf_export_are_readable(tmp_path) -> None:
     pdf_path = export_pdf(profile, tmp_path / "resume.pdf")
 
     assert "ADA CANDIDATE" in read_resume(docx_path)
+    assert "Python Engineer" in read_resume(docx_path)
     assert "Engineer" in read_resume(pdf_path)
+    assert "Python Engineer" in read_resume(pdf_path)
+    assert "Python Engineer" in profile_to_markdown(profile)
     assert "Example Corp" in profile_to_markdown(profile)
+
+
+def test_markdown_docx_and_pdf_exports_are_readable(tmp_path) -> None:
+    markdown = (
+        "```markdown\n# Ada Candidate\n\n*Python Engineer*\n\n## Skills\n\n"
+        "- **Python** and [Azure](https://azure.microsoft.com)\n"
+        r"> Built `reliable` systems with ~~legacy~~ tooling and \[evaluation\]." "\n"
+        "1. Automated testing\n---\n```"
+    )
+    docx_path = export_markdown_docx(markdown, tmp_path / "resume.docx")
+    pdf_path = export_markdown_pdf(markdown, tmp_path / "resume.pdf")
+
+    assert "Ada Candidate" in read_resume(docx_path)
+    for path in (docx_path, pdf_path):
+        text = read_resume(path)
+        assert "Python Engineer" in text
+        assert "Python" in text
+        assert "Built reliable systems with legacy tooling and [evaluation]." in text
+        assert "Automated testing" in text
+        for syntax in ("**", "```", "~~", "`", "> ", "1. ", "---"):
+            assert syntax not in text
 
 
 def test_sample_derived_docx_design_tokens_are_applied(tmp_path) -> None:

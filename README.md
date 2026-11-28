@@ -16,8 +16,10 @@ Implemented product foundations:
 - Structured local candidate profile with JSON persistence
 - TXT, Markdown, DOCX, and PDF resume import
 - Sample-derived `classic_ats` and `dense_backend` DOCX/PDF resume designs
+- Local DOCX and PDF downloads for generated Markdown drafts
 - STAR-derived role bullet contracts and validation
 - Public Greenhouse and Lever discovery adapters
+- Bounded local scraper for schema.org `JobPosting` data on explicitly supplied public HTTPS pages
 - Canonical job deduplication and posting-liveness checks
 - Explainable job-quality and company hiring signals
 - Local FastAPI dashboard and pipeline metrics
@@ -41,6 +43,20 @@ Run the local dashboard:
 ```powershell
 uv run --isolated --python 3.14 --with-editable ".[dev]" job-apply-dashboard
 ```
+
+Discover roles from public career pages that publish schema.org `JobPosting` data:
+
+```powershell
+uv run --isolated --python 3.14 --with-editable ".[dev]" job-apply-discover https://job-boards.greenhouse.io/anthropic
+```
+
+Greenhouse and Lever board URLs are automatically routed through their public APIs;
+other career pages use schema.org `JobPosting` extraction. Replace the example URL
+with the real company board you want to search. Reserved example
+domains are documentation placeholders and may not resolve or contain job data.
+The scraper accepts only explicit public HTTPS URLs, revalidates redirect targets,
+limits each response to 2 MB, and does not bypass authentication, CAPTCHAs, or
+site access controls. Greenhouse and Lever public APIs remain the preferred sources.
 
 Render the local structured profile with either sample-derived design:
 

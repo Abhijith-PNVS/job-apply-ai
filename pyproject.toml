@@ -9,8 +9,14 @@ description = "A LangGraph-based job application workflow."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "azure-ai-projects>=2.0,<3",
+    "azure-ai-contentsafety>=1.1.0b1,<2",
+    "azure-ai-contentunderstanding>=1.2.0b2,<2",
+    "azure-identity>=1.25,<2",
     "fastapi>=0.123,<1",
     "httpx>=0.28,<1",
+    "langchain>=1.2,<2",
+    "langchain-azure-ai[hosting,opentelemetry]>=1.2.9,<2",
     "langchain-openai>=1.8,<2",
     "langgraph>=1.2,<2",
     "langgraph-checkpoint-sqlite>=3.1,<4",
@@ -18,16 +24,23 @@ dependencies = [
     "pypdf>=6.4,<7",
     "python-docx>=1.2,<2",
     "python-dotenv>=1.2,<2",
+    "python-multipart>=0.0.20,<1",
     "reportlab>=4.4,<5",
     "uvicorn>=0.38,<1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9,<10", "playwright>=1.57,<2"]
+dev = [
+    "agent-dev-cli>=0.0.1b260427",
+    "debugpy>=1.8",
+    "playwright>=1.57,<2",
+    "pytest>=9,<10",
+]
 
 [project.scripts]
 job-apply-spike = "job_apply.cli:main"
 job-apply-dashboard = "job_apply.dashboard:main"
+job-apply-discover = "job_apply.discover_cli:main"
 job-apply-render = "job_apply.render_cli:main"
 
 [tool.hatch.build.targets.wheel]

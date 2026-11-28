@@ -1,0 +1,15 @@
+evaluators:
+  - name: job-apply-career-agent-v1-evaluator
+    source: ./evaluators/job-apply-career-agent-v1-evaluator.json
+    displayName: job-apply-career-agent-v1-evaluator
+    categories:
+      - quality
+      - agents
+    supportedEvaluationLevels:
+      - turn
+      - conversation
+datasets:
+  - name: job-apply-career-agent-v1-turn-tests
+    file: ./datasets/job-apply-career-agent-v1-turn-tests.jsonl
+    tags:
+      evaluation_level: turn

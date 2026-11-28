@@ -12,7 +12,35 @@ from job_apply.browser import (
     FormField,
 )
 from job_apply.dashboard import create_app
+from job_apply.foundry_workflow import HostedMatch, HostedResult, HostedReview
 from job_apply.storage import ApprovalRecord, SQLiteApplicationStore, export_approved_markdown
+
+
+class FakeResumeGenerator:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    async def generate(self, resume_text: str, job_text: str) -> HostedResult:
+        self.calls.append((resume_text, job_text))
+        return HostedResult(
+            status="ready_for_local_review",
+            match=HostedMatch(
+                target_role="AI Engineer",
+                required_coverage=80,
+                preferred_coverage=60,
+                strengths=["Python"],
+                gaps=["Azure depth"],
+                strategy=["Lead with grounded automation work"],
+            ),
+            resume_markdown="# Tailored Resume\n\nGrounded content.",
+            review=HostedReview(
+                verdict="pass",
+                score=88,
+                findings=[],
+                revision_instructions=[],
+            ),
+            revision_count=0,
+        )
 
 
 class FakeBrowser:
@@ -93,5 +121,57 @@ def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
 
     assert before["submitted"] == 0
     assert after["submitted"] == 1
-    assert client.get("/").status_code == 200
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Turn evidence into interviews." in response.text
+    assert 'id="application-rows"' in response.text
+    assert 'fetch("/api/metrics")' in response.text
+    assert 'data-format="docx"' in response.text
+    assert 'data-format="pdf"' in response.text
+    assert 'data-format="odt"' not in response.text
+    assert "automatic submission" not in response.text.casefold()
+    store.close()
+
+
+def test_dashboard_downloads_generated_markdown_in_supported_formats(tmp_path) -> None:
+    store = SQLiteApplicationStore(tmp_path / "state.db")
+    client = TestClient(create_app(store))
+    markdown = "# Tailored Resume\n\n## Skills\n\n- Python"
+    expected = {
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "pdf": "application/pdf",
+    }
+
+    for format, media_type in expected.items():
+        response = client.post(f"/api/download/{format}", json={"markdown": markdown})
+        assert response.status_code == 200
+        assert response.headers["content-type"] == media_type
+        assert response.headers["content-disposition"] == (
+            f'attachment; filename="tailored-resume.{format}"'
+        )
+        assert response.content.startswith(b"%PDF" if format == "pdf" else b"PK")
+
+    assert client.post("/api/download/docx", json={"markdown": "  "}).status_code == 422
+    assert client.post("/api/download/odt", json={"markdown": markdown}).status_code == 404
+    store.close()
+
+
+def test_dashboard_rejects_oversized_pasted_model_inputs(tmp_path) -> None:
+    store = SQLiteApplicationStore(tmp_path / "state.db")
+    generator = FakeResumeGenerator()
+    client = TestClient(create_app(store, resume_generator=generator))
+    oversized = "x" * 100_001
+
+    resume_response = client.post(
+        "/api/generate",
+        data={"resume_text": oversized, "job_description": "j" * 40},
+    )
+    job_response = client.post(
+        "/api/generate",
+        data={"resume_text": "r" * 40, "job_description": oversized},
+    )
+
+    assert resume_response.status_code == 413
+    assert job_response.status_code == 413
+    assert generator.calls == []
     store.close()
