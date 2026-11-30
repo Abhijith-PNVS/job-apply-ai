@@ -2,18 +2,53 @@
 
 from __future__ import annotations
 
+import ipaddress
+import json
 import re
+import socket
 from datetime import datetime
 from enum import StrEnum
-from urllib.parse import urlsplit, urlunsplit
+from html import unescape
+from html.parser import HTMLParser
+from typing import Any
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+_MAX_PAGE_BYTES = 2_000_000
+_MAX_REDIRECTS = 5
+
+
+class _JobPostingScriptParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._capturing = False
+        self._chunks: list[str] = []
+        self.scripts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = {key.casefold(): (value or "") for key, value in attrs}
+        if tag.casefold() == "script" and attributes.get("type", "").casefold() == "application/ld+json":
+            self._capturing = True
+            self._chunks = []
+
+    def handle_data(self, data: str) -> None:
+        if self._capturing:
+            self._chunks.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.casefold() == "script" and self._capturing:
+            self.scripts.append("".join(self._chunks))
+            self._capturing = False
+            self._chunks = []
 
 
 class ATSProvider(StrEnum):
     GREENHOUSE = "greenhouse"
     LEVER = "lever"
+    STRUCTURED_WEB = "structured_web"
 
 
 class JobSource(BaseModel):
@@ -33,6 +68,14 @@ class JobPosting(BaseModel):
     posted_at: datetime | None = None
     source_ids: list[str] = Field(default_factory=list)
 
+    @field_validator("url")
+    @classmethod
+    def require_public_https_url(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme.casefold() != "https" or not parts.hostname:
+            raise ValueError("Job posting URLs must use HTTPS.")
+        return value
+
     def canonical_key(self) -> str:
         parts = [self.company, self.title, self.location]
         return "|".join(_canonical_text(part) for part in parts)
@@ -45,6 +88,143 @@ def _canonical_text(value: str) -> str:
 def canonical_url(url: str) -> str:
     parts = urlsplit(url)
     return urlunsplit((parts.scheme.casefold(), parts.netloc.casefold(), parts.path.rstrip("/"), "", ""))
+
+
+def _resolve_public_addresses(hostname: str) -> list[str]:
+    try:
+        addresses = {
+            item[4][0]
+            for item in socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)
+        }
+    except socket.gaierror as error:
+        raise ValueError(
+            f"Could not resolve host '{hostname}'. Check the URL and your DNS/network connection."
+        ) from error
+    return sorted(addresses)
+
+
+def _validate_public_url(url: str, resolver=_resolve_public_addresses) -> None:
+    parts = urlsplit(url)
+    if parts.scheme.casefold() != "https" or not parts.hostname:
+        raise ValueError("Scraping is limited to public HTTPS URLs.")
+    addresses = resolver(parts.hostname)
+    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+        raise ValueError("Scraping private, loopback, or reserved hosts is not allowed.")
+
+
+def _plain_text(value: Any) -> str:
+    text = unescape(str(value or ""))
+    text = re.sub(r"<[^>]+>", " ", text)
+    return " ".join(text.split())
+
+
+def _job_nodes(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, list):
+        return [node for item in value for node in _job_nodes(item)]
+    if not isinstance(value, dict):
+        return []
+    nodes = [value] if value.get("@type") == "JobPosting" else []
+    for key in ("@graph", "itemListElement"):
+        nodes.extend(_job_nodes(value.get(key)))
+    return nodes
+
+
+def _location_text(value: Any) -> str:
+    locations = value if isinstance(value, list) else [value]
+    parts: list[str] = []
+    for location in locations:
+        if not isinstance(location, dict):
+            continue
+        address = location.get("address", location)
+        if isinstance(address, dict):
+            text = ", ".join(
+                str(address[key]).strip()
+                for key in ("addressLocality", "addressRegion", "addressCountry")
+                if address.get(key)
+            )
+            if text:
+                parts.append(text)
+    return "; ".join(parts)
+
+
+class PublicJobPageScraper:
+    """Extract schema.org JobPosting records from explicitly supplied public pages."""
+
+    def __init__(
+        self,
+        client: httpx.Client | None = None,
+        *,
+        resolver=_resolve_public_addresses,
+    ) -> None:
+        self.client = client or httpx.Client(timeout=20)
+        self.resolver = resolver
+
+    def fetch(self, url: str) -> list[JobPosting]:
+        current_url = url
+        for _ in range(_MAX_REDIRECTS + 1):
+            _validate_public_url(current_url, self.resolver)
+            with self.client.stream("GET", current_url, follow_redirects=False) as response:
+                if response.is_redirect:
+                    location = response.headers.get("location")
+                    if not location:
+                        raise httpx.HTTPStatusError(
+                            "Redirect is missing a location.",
+                            request=response.request,
+                            response=response,
+                        )
+                    current_url = urljoin(current_url, location)
+                    continue
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "").casefold()
+                if content_type and "text/html" not in content_type:
+                    raise ValueError("Job page did not return HTML.")
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > _MAX_PAGE_BYTES:
+                        raise ValueError("Job page exceeds the 2 MB scraping limit.")
+                html = body.decode(response.encoding or "utf-8", errors="replace")
+                return self._parse(html, str(response.url))
+        raise ValueError("Job page exceeded the redirect limit.")
+
+    def _parse(self, html: str, page_url: str) -> list[JobPosting]:
+        parser = _JobPostingScriptParser()
+        parser.feed(html)
+        postings: list[JobPosting] = []
+        for script in parser.scripts:
+            try:
+                value = json.loads(script)
+            except json.JSONDecodeError:
+                continue
+            for item in _job_nodes(value):
+                title = _plain_text(item.get("title"))
+                organization = item.get("hiringOrganization") or {}
+                company = _plain_text(
+                    organization.get("name") if isinstance(organization, dict) else organization
+                )
+                if not title or not company:
+                    continue
+                posting_url = urljoin(page_url, str(item.get("url") or page_url))
+                _validate_public_url(posting_url, self.resolver)
+                identifier = item.get("identifier")
+                if isinstance(identifier, dict):
+                    identifier = identifier.get("value")
+                source_id = _plain_text(identifier) or canonical_url(posting_url)
+                posted_at = item.get("datePosted")
+                postings.append(
+                    JobPosting(
+                        source=ATSProvider.STRUCTURED_WEB,
+                        source_id=source_id,
+                        company=company,
+                        title=title,
+                        location=_location_text(item.get("jobLocation")),
+                        url=posting_url,
+                        description=_plain_text(item.get("description")),
+                        posted_at=posted_at or None,
+                        source_ids=[f"structured_web:{source_id}"],
+                    )
+                )
+        return deduplicate_postings(postings)
 
 
 class PublicATSClient:
@@ -72,7 +252,7 @@ class PublicATSClient:
                     title=item["title"],
                     location=item.get("location", {}).get("name", ""),
                     url=item["absolute_url"],
-                    description=item.get("content", ""),
+                    description=_plain_text(item.get("content", "")),
                     source_ids=[f"greenhouse:{item['id']}"],
                 )
             )
@@ -102,6 +282,37 @@ class PublicATSClient:
         return postings
 
 
+def source_from_url(url: str) -> JobSource | None:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").casefold()
+    segments = [segment for segment in parts.path.split("/") if segment]
+    if host in {"job-boards.greenhouse.io", "boards.greenhouse.io"} and segments:
+        return JobSource(
+            provider=ATSProvider.GREENHOUSE,
+            board_token=segments[0],
+            company=segments[0].replace("-", " ").title(),
+        )
+    if host == "jobs.lever.co" and segments:
+        return JobSource(
+            provider=ATSProvider.LEVER,
+            board_token=segments[0],
+            company=segments[0].replace("-", " ").title(),
+        )
+    return None
+
+
+def discover_url(
+    url: str,
+    *,
+    ats: PublicATSClient | None = None,
+    scraper: PublicJobPageScraper | None = None,
+) -> list[JobPosting]:
+    source = source_from_url(url)
+    if source:
+        return (ats or PublicATSClient()).fetch(source)
+    return (scraper or PublicJobPageScraper()).fetch(url)
+
+
 def deduplicate_postings(postings: list[JobPosting]) -> list[JobPosting]:
     by_key: dict[str, JobPosting] = {}
     by_url: dict[str, str] = {}
@@ -121,11 +332,36 @@ def deduplicate_postings(postings: list[JobPosting]) -> list[JobPosting]:
     return list(by_key.values())
 
 
-def is_posting_live(url: str, client: httpx.Client) -> bool:
-    response = client.head(url, follow_redirects=True)
-    if response.status_code in {405, 501}:
-        response = client.get(url, follow_redirects=True)
-    return 200 <= response.status_code < 400
+def _public_status(
+    url: str,
+    client: httpx.Client,
+    method: str,
+    resolver=_resolve_public_addresses,
+) -> int:
+    current_url = url
+    for _ in range(_MAX_REDIRECTS + 1):
+        _validate_public_url(current_url, resolver)
+        with client.stream(method, current_url, follow_redirects=False) as response:
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if not location:
+                    return response.status_code
+                current_url = urljoin(current_url, location)
+                continue
+            return response.status_code
+    raise ValueError("Posting liveness check exceeded the redirect limit.")
+
+
+def is_posting_live(
+    url: str,
+    client: httpx.Client,
+    *,
+    resolver=_resolve_public_addresses,
+) -> bool:
+    status = _public_status(url, client, "HEAD", resolver)
+    if status in {405, 501}:
+        status = _public_status(url, client, "GET", resolver)
+    return 200 <= status < 400
 
 
 def discover_jobs(sources: list[JobSource], ats: PublicATSClient) -> list[JobPosting]:
