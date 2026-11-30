@@ -2,7 +2,7 @@
 
 ## Source evidence
 
-This design system was derived from two local sample resumes supplied on 2026-11-25. The private source files remain outside Git.
+This design system was derived from local sample resumes supplied by the user, including the Applied AI Engineer PDF reconfirmed on 2026-11-29. The private source files remain outside Git. Generated DOCX/PDF downloads use the `classic_ats` rendering contract to follow that sample's single-column hierarchy, typography, ruled section headings, paired employer/date and role/location lines, and compact bullets.
 
 | Attribute | Java Backend DOCX | Applied AI PDF |
 |---|---:|---:|
@@ -41,7 +41,7 @@ The Applied AI sample has the clearer hierarchy and spacing. The Java sample fit
 
 Both formats remain:
 
-- US Letter and no more than two pages.
+- US Letter with two pages as the target; exporters preserve all content rather than silently truncating overflow.
 - Single-column in semantic reading order.
 - Free of icons, charts, photos, rating bars, headers, and footers.
 - Built from normal text, paragraphs, bullets, tabs, and minimal alignment tables.

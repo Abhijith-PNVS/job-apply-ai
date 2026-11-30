@@ -209,6 +209,53 @@ def test_structured_job_page_is_scraped_without_browser_automation() -> None:
     assert result[0].url == "https://jobs.example.com/careers/role-42"
 
 
+def test_structured_scraper_handles_type_arrays_and_list_items() -> None:
+    html = """
+    <script type="application/ld+json">
+    {"@type": "ItemList", "itemListElement": [{"@type": "ListItem", "item": {
+      "@type": ["Thing", "JobPosting"],
+      "identifier": "role-7",
+      "title": "Platform Engineer",
+      "hiringOrganization": {"name": "Acme"},
+      "url": "/roles/7"
+    }}]}
+    </script>
+    """
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text=html,
+            request=request,
+        )
+    ))
+    scraper = PublicJobPageScraper(client, resolver=lambda host: ["93.184.216.34"])
+
+    result = scraper.fetch("https://jobs.example.com/careers")
+
+    assert len(result) == 1
+    assert result[0].source_id == "role-7"
+
+
+def test_structured_scraper_connects_to_the_validated_address() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "93.184.216.34"
+        assert request.headers["host"] == "jobs.example.com"
+        assert request.headers["connection"] == "close"
+        assert request.extensions["sni_hostname"] == "jobs.example.com"
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text="<html></html>",
+            request=request,
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    scraper = PublicJobPageScraper(client, resolver=lambda host: ["93.184.216.34"])
+
+    assert scraper.fetch("https://jobs.example.com/careers") == []
+
+
 def test_dns_lookup_failure_has_an_actionable_error(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail_lookup(*args, **kwargs):
         raise socket.gaierror(11001, "getaddrinfo failed")

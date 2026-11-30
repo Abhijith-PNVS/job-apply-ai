@@ -11,8 +11,13 @@
     },
     {
       "label": "Run Agent/Workflow HTTP Server",
-      "type": "shell",
-      "command": "\"${workspaceFolder}\\.venv\\Scripts\\python.exe\" -m debugpy --listen 127.0.0.1:5679 -m agentdev run src/job_apply/foundry_workflow.py --verbose --port 8088",
+      "type": "process",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m", "debugpy", "--listen", "127.0.0.1:5679",
+        "-m", "agentdev", "run", "src/job_apply/foundry_workflow.py",
+        "--verbose", "--port", "8088"
+      ],
       "isBackground": true,
       "options": {
         "cwd": "${workspaceFolder}"
@@ -45,8 +50,13 @@
     },
     {
       "label": "Run Agent/Workflow in Terminal",
-      "type": "shell",
-      "command": "\"${workspaceFolder}\\.venv\\Scripts\\python.exe\" -m debugpy --listen 127.0.0.1:5679 -m agentdev run src/job_apply/foundry_workflow.py --verbose --port 8088",
+      "type": "process",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m", "debugpy", "--listen", "127.0.0.1:5679",
+        "-m", "agentdev", "run", "src/job_apply/foundry_workflow.py",
+        "--verbose", "--port", "8088"
+      ],
       "isBackground": true,
       "options": {
         "cwd": "${workspaceFolder}"

@@ -239,6 +239,75 @@ These are application routing decisions, not additional reasoning agents.
 - Export creates a `prepared` application only. The application becomes `submitted` through a separate explicit confirmation containing submission time. Conversion metrics count unique `submitted` applications, never exports.
 - Non-idempotent external submission remains a separate approval-gated node in a later milestone.
 
+## 7A. Requirement-first tailoring pipeline
+
+The implemented Foundry-hosted path runs as one no-question generation request:
+
+```text
+JD-only analysis → evidence linking → deterministic placement planning
+→ matching → drafting → deterministic verification → independent review → routing
+```
+
+The dashboard's **Generate tailored resume** action runs the full sequence. It does not ask clarification questions during the run; missing candidate support remains visible as a gap. The returned draft is never authorization to export, fill, or submit.
+
+### 7A.1 JD-only hierarchy and role identity
+
+The first model call receives only the job description. It extracts the target role, role identity (`manager`, `individual_contributor`, `hybrid`, or `unspecified`), seniority, domains, client-facing status, and atomic requirements. Each requirement keeps a stable ID, exact JD citation, intended resume placement, one priority, and one category.
+
+| Priority | Deterministic weight | Meaning in the implemented hierarchy |
+|---|---:|---|
+| P0 | 8 | Readiness-critical role identity or mandatory requirement. |
+| P1 | 4 | High-value requirement. |
+| P2 | 2 | Secondary/preferred requirement. |
+| P3 | 1 | Supporting signal. |
+
+Categories are `mandatory`, `role_identity`, `core_responsibility`, `exact_tool_framework`, `preferred`, and `supporting`. Resume evidence is unavailable at this stage, so the candidate cannot influence the extracted JD hierarchy.
+
+### 7A.2 Evidence contract and exact-tool semantics
+
+The evidence linker must return every JD label exactly once without changing its ID, text, priority, category, citation, or intended placement. It assigns one state:
+
+- `exact` — candidate evidence directly proves the same claim at the required scope.
+- `transferable` — related candidate evidence is useful but does not prove the JD claim itself.
+- `unsupported` — no candidate evidence supports the label.
+- `contradictory` — candidate evidence conflicts with the label.
+
+Every supported or contradictory result cites verbatim candidate evidence; unsupported labels retain only their JD citation. Exact named tools and frameworks use literal semantics: an exact placement requires candidate evidence naming that tool. LangGraph, LangChain, Docker, Kubernetes, Azure, and AWS are not interchangeable merely because they are related.
+
+Coverage is application-calculated, not model-scored:
+
+```text
+coverage = round(100 × Σ(priority_weight × evidence_value)
+                     / Σ(priority_weight))
+evidence_value: exact=1, transferable=0.5, unsupported=0, contradictory=0
+```
+
+The same deterministic calculation is exposed overall and by priority/category. Required and preferred dashboard values are derived from the contract; low-priority exact matches cannot erase an unsupported P0.
+
+### 7A.3 Binding placement and deterministic verification
+
+Application code converts every requirement into one priority-ordered placement. Exact and transferable evidence is bound to the first intended non-omit section. Unsupported or contradictory evidence becomes `gap_only` with section `omit`; it is context for a visible gap, never a writing instruction to fabricate a claim.
+
+Before model review, the deterministic verifier checks:
+
+- every supported placement occurs in its assigned section, with explicit P0/P1 drop findings;
+- gap-only labels are not claimed and named tools have exact backed placements;
+- required ATS headings and experience-block structure;
+- immutable name, contact, employers, historical titles, employment dates, and education;
+- every source role remains exactly once, employer roles stay contiguous, and experience remains reverse chronological.
+
+The writer may select, combine, reword, and reorder supported accomplishments within a role, but cannot move evidence across roles or rewrite identity and chronology.
+
+### 7A.4 Hierarchical review and dashboard analysis
+
+Independent review proceeds in hiring-decision order: role identity/seniority, mandatory qualifications, core ownership/scope, exact tools, preferred qualifications, evidence integrity, then identity/chronology. Routing requires both model review and deterministic verification. Fixable draft defects may consume up to two rewrites. Unsupported P0 requirements and missing exact direct-management evidence for a manager target are unresolvable source gaps; they remain visible and stop the fabrication loop.
+
+The local dashboard shows target role identity, weighted coverage overall/by priority/by category, every requirement's priority/category/evidence state/citations/placement, exact-tool status, unsupported gaps, verifier findings, and model/verifier routing checks.
+
+### 7A.5 Execution boundary
+
+The hosted LangGraph performs reasoning only and returns `requires_local_approval=true` and `automatic_submission_permitted=false`. Resume export, browser fill, and application submission are local actions behind their own approval boundaries. The existing browser adapter fills only an exact approved plan and has no submit method; local export verifies approval against the current draft hash. Candidate identity and chronology stay immutable throughout hosted generation.
+
 ## 8. Reusable agents
 
 ### 8.1 Loki — Career Strategy Agent
@@ -751,6 +820,8 @@ Use synthetic fixtures in the repository. Real resumes and application data rema
 - [x] Add a maximum revision limit and resumable human decision.
 - [x] Bind human decisions to the current draft hash.
 - [x] Implement the review-policy-v1 category model and deterministic pass/revise/clarification/verification calculator with focused fixtures.
+- [x] `requirement-first-docs`: document the implemented JD-only hierarchy, evidence contract, weighted coverage, binding placement, verification, review routing, dashboard analysis, and local approval boundaries.
+- [x] `hierarchical-review-routing`: gate readiness on model and deterministic review, prioritize hiring hierarchy, and stop unresolvable P0/manager source gaps without fabrication loops.
 - [ ] Verify the live OpenAI adapters after local API credentials and a model are configured.
 
 ### Milestone 2 — Persistence and approval (foundation complete)

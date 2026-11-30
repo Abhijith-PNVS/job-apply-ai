@@ -12,7 +12,24 @@ from job_apply.browser import (
     FormField,
 )
 from job_apply.dashboard import create_app
-from job_apply.foundry_workflow import HostedMatch, HostedResult, HostedReview
+from job_apply.foundry_workflow import (
+    HostedMatch,
+    HostedMatchAnalysis,
+    HostedRequirementAnalysis,
+    HostedResult,
+    HostedReview,
+    ReviewRoutingStatus,
+)
+from job_apply.models import (
+    CoverageSummary,
+    DraftVerificationFinding,
+    DraftVerificationResult,
+    EvidenceState,
+    RequirementLabel,
+    RequirementTailoringContract,
+    RoleIdentity,
+    SourceCitation,
+)
 from job_apply.storage import ApprovalRecord, SQLiteApplicationStore, export_approved_markdown
 
 
@@ -22,24 +39,81 @@ class FakeResumeGenerator:
 
     async def generate(self, resume_text: str, job_text: str) -> HostedResult:
         self.calls.append((resume_text, job_text))
+        citation = SourceCitation(
+            source="job_description", locator="Requirements", quote="Use LangGraph <script>"
+        )
+        source = SourceCitation(
+            source="resume", locator="Projects", quote="Built LangGraph & evaluation workflows"
+        )
+        requirement = RequirementLabel(
+            id="req-tool",
+            text="LangGraph <script>",
+            priority="P0",
+            category="exact_tool_framework",
+            evidence_state=EvidenceState.EXACT,
+            citations=[citation, source],
+            intended_placements=["technical_skills"],
+        )
+        contract = RequirementTailoringContract(
+            target_role="Senior AI Engineering Manager",
+            role_identity=RoleIdentity(
+                track="manager", seniority="senior", domains=["AI <platforms>"]
+            ),
+            requirements=[requirement],
+            coverage=CoverageSummary.from_requirements([requirement]),
+        )
+        requirement_analysis = HostedRequirementAnalysis(
+            id=requirement.id,
+            text=requirement.text,
+            priority=requirement.priority,
+            category=requirement.category,
+            evidence_state=requirement.evidence_state,
+            source_evidence=[source],
+            placements=["technical_skills"],
+        )
+        verification = DraftVerificationResult.from_findings(
+            [
+                DraftVerificationFinding(
+                    code="missing_placement",
+                    message="Restore <exact> evidence.",
+                    requirement_id="req-tool",
+                    revision_instruction="Restore the cited evidence.",
+                )
+            ]
+        )
         return HostedResult(
-            status="ready_for_local_review",
+            status="revision_limit_reached",
             match=HostedMatch(
-                target_role="AI Engineer",
-                required_coverage=80,
-                preferred_coverage=60,
+                target_role=contract.target_role,
+                required_coverage=100,
+                preferred_coverage=0,
                 strengths=["Python"],
                 gaps=["Azure depth"],
                 strategy=["Lead with grounded automation work"],
+                requirement_contract=contract,
             ),
             resume_markdown="# Tailored Resume\n\nGrounded content.",
+            verification=verification,
             review=HostedReview(
-                verdict="pass",
-                score=88,
-                findings=[],
-                revision_instructions=[],
+                verdict="revise",
+                score=82,
+                findings=["Restore exact evidence."],
+                revision_instructions=["Restore the cited evidence."],
             ),
-            revision_count=0,
+            routing=ReviewRoutingStatus(
+                decision="revise",
+                model_review_passed=False,
+                deterministic_verifier_passed=False,
+                fixable_violations=["Restore exact evidence."],
+            ),
+            match_analysis=HostedMatchAnalysis(
+                target_role=contract.target_role,
+                role_identity=contract.role_identity,
+                coverage=contract.coverage,
+                requirements=[requirement_analysis],
+                exact_tools=[requirement_analysis],
+            ),
+            revision_count=2,
         )
 
 
@@ -129,7 +203,62 @@ def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
     assert 'data-format="docx"' in response.text
     assert 'data-format="pdf"' in response.text
     assert 'data-format="odt"' not in response.text
+    assert 'id="match-analysis"' in response.text
+    assert 'id="analysis-role"' in response.text
+    assert 'id="analysis-identity"' in response.text
+    assert 'id="coverage-summary"' in response.text
+    assert 'id="requirement-rows"' in response.text
+    assert 'id="exact-tools"' in response.text
+    assert 'id="unsupported-gaps"' in response.text
+    assert 'id="verifier-failures"' in response.text
+    assert "renderMatchAnalysis(result)" in response.text
+    assert "analysis.role_identity" in response.text
+    assert "analysis.coverage?.overall" in response.text
+    assert "analysis.exact_tools" in response.text
+    assert "analysis.unsupported_gaps" in response.text
+    assert "source_evidence" in response.text
+    assert "escapeHtml(source.quote)" in response.text
+    assert ".empty[hidden] { display: none; }" in response.text
+    assert ".nav-actions .button span { display: none; }" in response.text
+    assert "error.classList.add(\"visible\")" in response.text
     assert "automatic submission" not in response.text.casefold()
+    store.close()
+
+
+def test_generate_api_returns_safe_match_analysis_contract(tmp_path) -> None:
+    store = SQLiteApplicationStore(tmp_path / "state.db")
+    generator = FakeResumeGenerator()
+    client = TestClient(create_app(store, resume_generator=generator))
+
+    response = client.post(
+        "/api/generate",
+        data={"resume_text": "r" * 40, "job_description": "j" * 40},
+    )
+
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["match_analysis"]["role_identity"]["track"] == "manager"
+    assert result["match_analysis"]["coverage"]["overall"]["coverage"] == 100
+    assert result["match_analysis"]["requirements"][0] == {
+        "id": "req-tool",
+        "text": "LangGraph <script>",
+        "priority": "P0",
+        "category": "exact_tool_framework",
+        "evidence_state": "exact",
+        "source_evidence": [
+            {
+                "source": "resume",
+                "locator": "Projects",
+                "quote": "Built LangGraph & evaluation workflows",
+            }
+        ],
+        "placements": ["technical_skills"],
+    }
+    assert result["match_analysis"]["exact_tools"][0]["id"] == "req-tool"
+    assert result["verification"]["findings"][0]["code"] == "missing_placement"
+    assert result["routing"]["decision"] == "revise"
+    assert "source_resume" not in result
+    assert "r" * 40 not in response.text
     store.close()
 
 

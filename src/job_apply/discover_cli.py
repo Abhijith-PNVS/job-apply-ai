@@ -21,7 +21,7 @@ def main() -> None:
         postings = deduplicate_postings(
             [posting for url in args.urls for posting in discover_url(url)]
         )
-    except (ValueError, httpx.HTTPError) as error:
+    except (ValueError, httpx.HTTPError, httpx.InvalidURL) as error:
         parser.error(str(error))
     print(json.dumps([posting.model_dump(mode="json") for posting in postings], indent=2))
 

@@ -13,6 +13,16 @@ export, and distinct prepared/submitted application states.
 
 Implemented product foundations:
 
+- Requirement-first Foundry pipeline: the job description is analyzed before the resume is visible, producing role identity plus atomic P0–P3/category labels
+- Evidence linking classifies every unchanged JD label as `exact`, `transferable`, `unsupported`, or `contradictory`; unsupported gaps stay visible and are never converted into candidate claims
+- Exact-tool semantics require the exact named tool in candidate evidence (for example, LangGraph does not prove LangChain)
+- Deterministic P0/P1/P2/P3 weighting (8/4/2/1) with exact/transferable credit (1/0.5) reports overall, priority, and category coverage
+- A binding placement plan maps every label once: supported evidence goes to an assigned resume section, while unsupported and contradictory labels are gap-only and omitted
+- Deterministic draft verification checks assigned coverage, exact tools, ATS structure, immutable identity/history, contiguous roles, and reverse chronology before independent hierarchical review
+- Review routing considers role identity/seniority, mandatory requirements, core scope, exact tools, preferred evidence, integrity, and chronology; fixable draft defects may be revised, but unresolvable P0 or manager-identity source gaps stop the loop
+- Dashboard match analysis exposes role identity, weighted coverage, evidence citations, placements, exact-tool status, unsupported gaps, verifier findings, and routing checks
+- One form submission runs analysis, evidence linking, planning, drafting, verification, and review without clarification questions; the result still requires local human review
+- Foundry-hosted reasoning is side-effect free. Export, browser fill, and any application action remain local and approval-bound; automatic submission is not permitted
 - Structured local candidate profile with JSON persistence
 - TXT, Markdown, DOCX, and PDF resume import
 - Sample-derived `classic_ats` and `dense_backend` DOCX/PDF resume designs

@@ -25,8 +25,24 @@ def test_star_bullet_requires_a_result() -> None:
         StarBullet(task="catalog onboarding", action="Designed services", result="")
 
 
+def test_star_bullet_requires_situation_or_task_context() -> None:
+    with pytest.raises(ValueError, match="situation or task context"):
+        StarBullet(task="", action="Implemented changes", result="fewer failures")
+
+
 def test_star_assessment_flags_responsibility_only_bullet() -> None:
     assessment = assess_star_bullet("Responsible for Java services.")
 
     assert not assessment.passes
     assert len(assessment.issues) == 3
+
+
+def test_star_assessment_does_not_treat_a_version_as_a_result() -> None:
+    assessment = assess_star_bullet(
+        "Implemented Java 17 services for the internal catalog platform."
+    )
+
+    assert assessment.has_action
+    assert assessment.has_context
+    assert not assessment.has_result
+    assert not assessment.passes
