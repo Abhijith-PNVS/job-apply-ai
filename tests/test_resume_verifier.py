@@ -1,4 +1,4 @@
-from job_apply.draft_verifier import verify_draft
+from job_apply.resume_verifier import verify_resume
 from job_apply.models import CoveragePlacement, CoveragePlacementPlan, SourceCitation
 
 
@@ -66,21 +66,32 @@ def test_verifier_accepts_supported_placements_and_preserved_structure() -> None
         ),
     ])
 
-    result = verify_draft(SOURCE, SOURCE, plan)
+    result = verify_resume(SOURCE, SOURCE, plan)
 
     assert result.passed
     assert result.findings == []
+
+
+def test_strong_source_does_not_need_repeated_keywords_or_transfer_explanations() -> None:
+    plan = CoveragePlacementPlan(placements=[
+        placement("req-team", "Technical team leadership", section="summary", quote="Led five engineers"),
+        placement("req-python", "Python", category="exact_tool_framework", section="projects"),
+        placement("req-secondary", "API implementation details", priority="P3", quote="Built Python APIs"),
+        placement("req-adjacent", "LangChain", category="exact_tool_framework", section="projects",
+                  evidence_state="transferable", treatment="transferable", quote="LangGraph services"),
+    ])
+    assert verify_resume(SOURCE, SOURCE, plan).passed
 
 
 def test_verifier_reports_missing_management_and_dropped_p0() -> None:
     plan = CoveragePlacementPlan(placements=[
         placement("req-management", "Led five engineers", quote="Led five engineers")
     ])
-    draft = SOURCE.replace("Led five engineers and ", "")
+    resume = SOURCE.replace("Led five engineers and ", "")
 
-    result = verify_draft(draft, SOURCE, plan)
+    result = verify_resume(resume, SOURCE, plan)
 
-    assert {"missing_placement", "dropped_priority_label"} <= codes(result)
+    assert "dropped_priority_label" in codes(result)
     assert any(finding.requirement_id == "req-management" for finding in result.findings)
 
 
@@ -97,29 +108,38 @@ def test_verifier_rejects_tool_substitution_and_gap_claim() -> None:
             treatment="gap_only", section="omit",
         ),
     ])
-    draft = SOURCE.replace("Python, LangGraph", "Python, LangGraph, LangChain, Kubernetes")
+    resume = SOURCE.replace("Python, LangGraph", "Python, LangGraph, LangChain, Kubernetes")
 
-    result = verify_draft(draft, SOURCE, plan)
+    result = verify_resume(resume, SOURCE, plan)
 
     assert "unbacked_exact_tool" in codes(result)
     assert "gap_label_claimed" in codes(result)
 
 
-def test_verifier_detects_altered_employer_date_and_chronology() -> None:
-    draft = SOURCE.replace("New Corp | 2022 - Present", "Renamed Corp | 2018 - 2020")
+def test_tool_keyword_inside_another_name_is_not_coverage() -> None:
+    plan = CoveragePlacementPlan(placements=[placement(
+        "req-java", "Java", category="exact_tool_framework", section="technical_skills",
+    )])
+    source = SOURCE.replace("Python, LangGraph", "Python, Java, JavaScript, LangGraph")
+    resume = source.replace("Java, JavaScript", "JavaScript")
+    assert "dropped_priority_label" in codes(verify_resume(resume, source, plan))
 
-    result = verify_draft(draft, SOURCE, CoveragePlacementPlan())
+
+def test_verifier_detects_altered_employer_date_and_chronology() -> None:
+    resume = SOURCE.replace("New Corp | 2022 - Present", "Renamed Corp | 2018 - 2020")
+
+    result = verify_resume(resume, SOURCE, CoveragePlacementPlan())
 
     assert "immutable_identity_changed" in codes(result)
     assert "experience_chronology" in codes(result)
 
 
 def test_verifier_detects_malformed_experience_and_template() -> None:
-    draft = SOURCE.replace("## PROFESSIONAL EXPERIENCE", "## WORK HISTORY").replace(
+    resume = SOURCE.replace("## PROFESSIONAL EXPERIENCE", "## WORK HISTORY").replace(
         "### New Corp | 2022 - Present", "#### New Corp — Present"
     )
 
-    result = verify_draft(draft, SOURCE, CoveragePlacementPlan())
+    result = verify_resume(resume, SOURCE, CoveragePlacementPlan())
 
     assert "template_structure" in codes(result)
     assert "experience_structure" in codes(result)

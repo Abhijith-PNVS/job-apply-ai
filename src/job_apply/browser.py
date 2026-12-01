@@ -27,7 +27,7 @@ class FormField(BaseModel):
 
 class FillPlan(BaseModel):
     url: str
-    draft_hash: str
+    resume_hash: str
     fields: list[FormField] = Field(default_factory=list)
 
     def state_hash(self) -> str:

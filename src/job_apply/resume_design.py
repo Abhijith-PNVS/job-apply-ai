@@ -28,6 +28,7 @@ class ResumeDesign(BaseModel):
 CLASSIC_ATS = ResumeDesign(
     id="classic_ats",
     display_name="Classic ATS",
+    max_pages=3,
     name_size_pt=25.0,
     contact_size_pt=9.5,
     section_size_pt=13.0,

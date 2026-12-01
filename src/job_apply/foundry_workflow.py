@@ -12,12 +12,12 @@ from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 from typing_extensions import NotRequired, TypedDict
 
-from job_apply.draft_verifier import verify_draft
+from job_apply.resume_verifier import verify_resume
 from job_apply.foundry_model import build_foundry_chat_model
 from job_apply.models import (
     CoveragePlacementPlan,
     CoverageSummary,
-    DraftVerificationResult,
+    ResumeVerificationResult,
     EvidenceState,
     JDAnalysis,
     RequirementCategory,
@@ -99,7 +99,7 @@ class HostedResult(BaseModel):
     ]
     match: HostedMatch
     resume_markdown: str
-    verification: DraftVerificationResult
+    verification: ResumeVerificationResult
     review: HostedReview
     revision_count: int
     routing: ReviewRoutingStatus | None = None
@@ -116,7 +116,7 @@ class HostedState(TypedDict):
     requirement_contract: NotRequired[dict[str, object]]
     coverage_placement_plan: NotRequired[dict[str, object]]
     match: NotRequired[dict[str, object]]
-    draft: NotRequired[str]
+    resume: NotRequired[str]
     verification: NotRequired[dict[str, object]]
     review: NotRequired[dict[str, object]]
     revision_count: NotRequired[int]
@@ -157,11 +157,13 @@ as exact equivalents."""
 
 _WRITER_PROMPT = """You are the Resume Writer. Produce an ATS-safe Markdown
 resume tailored to the target job using only facts explicitly present in the supplied
-source resume. The supplied BINDING COVERAGE PLACEMENT CONTRACT is mandatory, not a
-suggestion: express every supported P0/P1 placement and every supported P2/P3 placement
-in its assigned section, and nowhere else as a substitute placement. A transferable
-placement must express the cited candidate evidence and its truthful alignment, not
-claim the JD label itself when the source does not prove it. A gap-only unsupported or
+source resume. Start with the original as the baseline: keep strong accomplishments,
+metrics and relevant skills; edit or reorder only to make the hiring evidence clearer.
+The placement contract binds what you may claim, not where or how often to say it.
+Show directly supported P0/P1 qualifications once where the evidence reads naturally.
+Lower priorities and transferable evidence are optional. Keep gap analysis out of the
+resume: no explanations of equivalence, missing tools, or why the candidate fits.
+Keep skills concise and do not expand the resume just to echo keywords. A gap-only unsupported or
 contradictory label is context for omission and must never appear as a candidate claim.
 
 Treat candidate identity and history as immutable source data. Copy the candidate's
@@ -178,7 +180,7 @@ name as a candidate claim.
 
 Never add placeholders, planned certifications, technologies, responsibilities,
 metrics, or claims that are absent from the source. Omit optional sections whose facts
-are unavailable, but never omit a section required by a supported binding placement.
+are unavailable; do not add a project or section merely to repeat existing evidence.
 Every role bullet should be a concise STAR-derived statement only when the source
 contains enough context, action, and result evidence; otherwise retain a conservative
 factual statement. Optimize the resume for the target job, not for preservation of the
@@ -225,24 +227,27 @@ production credibility, job alignment, and interview defensibility against the s
 source and binding coverage placement contract.
 
 Classify findings into two non-overlapping groups. `fixable_violations` are defects in
-the generated draft that another evidence-bounded rewrite can correct. `source_gaps`
+the generated resume that another evidence-bounded rewrite can correct. `source_gaps`
 are requirements the source evidence cannot substantiate; they must remain visible and
 must not produce a revision instruction that asks the writer to fabricate them. Direct
 collaboration with managers is not management evidence. When the target role is a
 manager role, missing direct-management evidence is a source gap and blocks readiness.
 Unsupported P0 requirements are source gaps. If an unsupported P0 label appears in the
-draft, that fabrication is also a fixable draft violation and must be removed.
+resume, that fabrication is also a fixable resume violation and must be removed.
 
 Treat every unsupported addition—including placeholders, inferred skills, planned
-credentials, tools, duties, or results—as a material finding. A draft is materially
-invalid if it omits any supported placement from its assigned section—especially a P0—places it only
-in a different section, presents transferable evidence as exact, turns a gap-only label
+credentials, tools, duties, or results—as a material finding. A resume is materially
+weaker if it replaces relevant source accomplishments or metrics with generic JD wording,
+adds length without new evidence, or explains skill gaps inside the resume. Compare the resume
+to the original and request restoration of the specific stronger source evidence. Do not
+request keyword repetition or a different section when the evidence is already clear.
+A resume is invalid if it presents transferable evidence as exact, turns a gap-only label
 into a candidate claim, or substitutes an exact named tool. An exact named tool is
 permitted only by an exact placement with source evidence naming that tool.
 
 Review target-job coverage before source preservation. Flag a material omission only
 when omitted source evidence would strengthen a required or preferred qualification,
-resolve an identified blocker, or substantiate a named skill kept in the draft. Do not
+resolve an identified blocker, or substantiate a named skill kept in the resume. Do not
 penalize removing irrelevant, duplicate, or lower-value content. Verify that name and
 contact, employer names, historical titles, dates, and education match the source;
 Professional Experience appears once; each source role is retained as one contiguous
@@ -407,7 +412,7 @@ def _hierarchical_source_gaps(
 def _review_routing_status(
     contract: RequirementTailoringContract,
     review: HostedReview,
-    verification: DraftVerificationResult,
+    verification: ResumeVerificationResult,
 ) -> ReviewRoutingStatus:
     source_gaps = list(dict.fromkeys([
         *_hierarchical_source_gaps(contract),
@@ -571,7 +576,7 @@ def build_hosted_graph(model: ChatOpenAI):
         plan = CoveragePlacementPlan.model_validate(state["coverage_placement_plan"])
         review = HostedReview.model_validate(state["review"]) if state.get("review") else None
         verification = (
-            DraftVerificationResult.model_validate(state["verification"])
+            ResumeVerificationResult.model_validate(state["verification"])
             if state.get("verification")
             else None
         )
@@ -581,9 +586,9 @@ def build_hosted_graph(model: ChatOpenAI):
             f"JOB DESCRIPTION (context only; never evidence of candidate experience):\n"
             f"{state['job_description']}\n\n"
             f"MATCH STRATEGY:\n{match.model_dump_json()}\n\n"
-            f"BINDING COVERAGE PLACEMENT CONTRACT (satisfy every placement exactly):\n"
+            f"BINDING COVERAGE PLACEMENT CONTRACT (claim boundaries; sections are suggestions):\n"
             f"{plan.model_dump_json()}\n\n"
-            f"PREVIOUS DRAFT:\n{state.get('draft', '(none)')}\n\n"
+            f"PREVIOUS RESUME:\n{state.get('resume', '(none)')}\n\n"
             f"DETERMINISTIC VERIFIER FAILURES (must be fixed):\n"
             f"{verification.model_dump_json() if verification else '(none)'}\n\n"
             f"REVIEW FEEDBACK:\n{review.model_dump_json() if review else '(none)'}"
@@ -592,24 +597,24 @@ def build_hosted_graph(model: ChatOpenAI):
             [SystemMessage(content=_WRITER_PROMPT), HumanMessage(content=prompt)]
         )
         return {
-            "draft": _message_text(result),
-            "revision_count": state.get("revision_count", 0) + (1 if state.get("draft") else 0),
+            "resume": _message_text(result),
+            "revision_count": state.get("revision_count", 0) + (1 if state.get("resume") else 0),
         }
 
     async def verifier(state: HostedState) -> dict[str, object]:
         plan = CoveragePlacementPlan.model_validate(state["coverage_placement_plan"])
-        verification = verify_draft(state["draft"], state["source_resume"], plan)
+        verification = verify_resume(state["resume"], state["source_resume"], plan)
         return {"verification": verification.model_dump(mode="json")}
 
     async def reviewer(state: HostedState) -> dict[str, object]:
         plan = CoveragePlacementPlan.model_validate(state["coverage_placement_plan"])
-        verification = DraftVerificationResult.model_validate(state["verification"])
+        verification = ResumeVerificationResult.model_validate(state["verification"])
         prompt = (
             f"SOURCE RESUME:\n{state['source_resume']}\n\n"
             f"JOB DESCRIPTION:\n{state['job_description']}\n\n"
             f"BINDING COVERAGE PLACEMENT CONTRACT:\n{plan.model_dump_json()}\n\n"
             f"DETERMINISTIC VERIFICATION:\n{verification.model_dump_json()}\n\n"
-            f"DRAFT:\n{state['draft']}"
+            f"RESUME:\n{state['resume']}"
         )
         result = await reviewer_model.ainvoke(
             [SystemMessage(content=_REVIEWER_PROMPT), HumanMessage(content=prompt)]
@@ -638,7 +643,7 @@ def build_hosted_graph(model: ChatOpenAI):
         return _review_routing_status(
             match.requirement_contract,
             HostedReview.model_validate(state["review"]),
-            DraftVerificationResult.model_validate(state["verification"]),
+            ResumeVerificationResult.model_validate(state["verification"]),
         )
 
     def route_after_review(state: HostedState) -> Literal["writer", "finalize"]:
@@ -650,7 +655,7 @@ def build_hosted_graph(model: ChatOpenAI):
     async def finalize(state: HostedState) -> dict[str, object]:
         match = HostedMatch.model_validate(state["match"])
         review = HostedReview.model_validate(state["review"])
-        verification = DraftVerificationResult.model_validate(state["verification"])
+        verification = ResumeVerificationResult.model_validate(state["verification"])
         plan = CoveragePlacementPlan.model_validate(state["coverage_placement_plan"])
         routing = routing_for(state)
         status = {
@@ -661,7 +666,7 @@ def build_hosted_graph(model: ChatOpenAI):
         result = HostedResult(
             status=status,
             match=match,
-            resume_markdown=state["draft"],
+            resume_markdown=state["resume"],
             verification=verification,
             review=review,
             routing=routing,
@@ -698,4 +703,6 @@ def build_hosted_graph(model: ChatOpenAI):
 def create_graph():
     """Factory loaded by the Foundry LangGraph Responses host."""
 
-    return build_hosted_graph(build_foundry_chat_model())
+    from job_apply.jd_resume import build_jd_resume_graph
+
+    return build_jd_resume_graph(build_foundry_chat_model())

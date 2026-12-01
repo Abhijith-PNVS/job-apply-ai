@@ -1,8 +1,11 @@
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
+import shutil
+import subprocess
 
 from fastapi.testclient import TestClient
+import pytest
 
 from job_apply.browser import (
     BrowserAutofillService,
@@ -22,8 +25,8 @@ from job_apply.foundry_workflow import (
 )
 from job_apply.models import (
     CoverageSummary,
-    DraftVerificationFinding,
-    DraftVerificationResult,
+    ResumeVerificationFinding,
+    ResumeVerificationResult,
     EvidenceState,
     RequirementLabel,
     RequirementTailoringContract,
@@ -71,9 +74,9 @@ class FakeResumeGenerator:
             source_evidence=[source],
             placements=["technical_skills"],
         )
-        verification = DraftVerificationResult.from_findings(
+        verification = ResumeVerificationResult.from_findings(
             [
-                DraftVerificationFinding(
+                ResumeVerificationFinding(
                     code="missing_placement",
                     message="Restore <exact> evidence.",
                     requirement_id="req-tool",
@@ -145,7 +148,7 @@ def test_browser_fill_requires_approval_for_exact_plan(tmp_path) -> None:
     resume.write_bytes(b"pdf")
     plan = FillPlan(
         url="https://jobs.example.com/apply",
-        draft_hash="draft-1",
+        resume_hash="resume-1",
         fields=[
             FormField(selector="#name", value="Ada"),
             FormField(selector="#country", value="US", kind=FieldKind.SELECT),
@@ -172,16 +175,16 @@ def test_browser_fill_requires_approval_for_exact_plan(tmp_path) -> None:
 def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
     store = SQLiteApplicationStore(tmp_path / "state.db")
     content = "resume"
-    draft_hash = sha256(content.encode()).hexdigest()
+    resume_hash = sha256(content.encode()).hexdigest()
     application = export_approved_markdown(
         output_directory=tmp_path / "output",
         application_operation_id="prepare-dashboard",
         artifact_operation_id="artifact-dashboard",
         job_key="role",
         content=content,
-        draft_hash=draft_hash,
+        resume_hash=resume_hash,
         approval=ApprovalRecord(
-            draft_hash=draft_hash,
+            resume_hash=resume_hash,
             approved=True,
             approved_at=datetime.now(UTC),
         ),
@@ -202,6 +205,8 @@ def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
     assert 'fetch("/api/metrics")' in response.text
     assert 'data-format="docx"' in response.text
     assert 'data-format="pdf"' in response.text
+    assert 'id="target-role" hidden' in response.text
+    assert 'result.target_role || result.match?.target_role' in response.text
     assert 'data-format="odt"' not in response.text
     assert 'id="match-analysis"' in response.text
     assert 'id="analysis-role"' in response.text
@@ -259,6 +264,18 @@ def test_generate_api_returns_safe_match_analysis_contract(tmp_path) -> None:
     assert result["routing"]["decision"] == "revise"
     assert "source_resume" not in result
     assert "r" * 40 not in response.text
+    store.close()
+
+
+def test_dashboard_script_has_valid_javascript(tmp_path) -> None:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to execute dashboard JavaScript")
+    store = SQLiteApplicationStore(tmp_path / "state.db")
+    html = TestClient(create_app(store)).get("/").text
+    dashboard_script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    subprocess.run([node, "--check"], input=dashboard_script, check=True, capture_output=True, text=True)
+    assert 'id="confirmation-panel"' not in html
     store.close()
 
 

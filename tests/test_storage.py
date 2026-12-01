@@ -12,9 +12,9 @@ from job_apply.storage import (
 def test_export_is_idempotent_and_not_counted_as_submitted(tmp_path) -> None:
     store = SQLiteApplicationStore(tmp_path / "state.db")
     content = "# Tailored Resume\n"
-    draft_hash = sha256(content.encode()).hexdigest()
+    resume_hash = sha256(content.encode()).hexdigest()
     approval = ApprovalRecord(
-        draft_hash=draft_hash,
+        resume_hash=resume_hash,
         approved=True,
         approved_at=datetime.now(UTC),
     )
@@ -25,7 +25,7 @@ def test_export_is_idempotent_and_not_counted_as_submitted(tmp_path) -> None:
         artifact_operation_id="artifact-1",
         job_key="python-engineer",
         content=content,
-        draft_hash=draft_hash,
+        resume_hash=resume_hash,
         approval=approval,
         store=store,
     )
@@ -35,7 +35,7 @@ def test_export_is_idempotent_and_not_counted_as_submitted(tmp_path) -> None:
         artifact_operation_id="artifact-1",
         job_key="python-engineer",
         content=content,
-        draft_hash=draft_hash,
+        resume_hash=resume_hash,
         approval=approval,
         store=store,
     )
@@ -44,23 +44,23 @@ def test_export_is_idempotent_and_not_counted_as_submitted(tmp_path) -> None:
     assert first.status is ApplicationStatus.PREPARED
     assert store.count_artifacts() == 1
     assert store.count_submitted() == 0
-    assert (tmp_path / "output" / f"python-engineer-{draft_hash[:12]}.md").exists()
+    assert (tmp_path / "output" / f"python-engineer-{resume_hash[:12]}.md").exists()
     store.close()
 
 
 def test_submission_confirmation_changes_metric_denominator(tmp_path) -> None:
     store = SQLiteApplicationStore(tmp_path / "state.db")
     content = "resume"
-    draft_hash = sha256(content.encode()).hexdigest()
+    resume_hash = sha256(content.encode()).hexdigest()
     application = export_approved_markdown(
         output_directory=tmp_path / "output",
         application_operation_id="prepare-2",
         artifact_operation_id="artifact-2",
         job_key="platform-role",
         content=content,
-        draft_hash=draft_hash,
+        resume_hash=resume_hash,
         approval=ApprovalRecord(
-            draft_hash=draft_hash,
+            resume_hash=resume_hash,
             approved=True,
             approved_at=datetime.now(UTC),
         ),
@@ -77,8 +77,8 @@ def test_submission_confirmation_changes_metric_denominator(tmp_path) -> None:
 
 def test_export_rejects_stale_approval(tmp_path) -> None:
     store = SQLiteApplicationStore(tmp_path / "state.db")
-    content = "current draft"
-    draft_hash = sha256(content.encode()).hexdigest()
+    content = "current resume"
+    resume_hash = sha256(content.encode()).hexdigest()
 
     try:
         export_approved_markdown(
@@ -87,9 +87,9 @@ def test_export_rejects_stale_approval(tmp_path) -> None:
             artifact_operation_id="artifact-3",
             job_key="role",
             content=content,
-            draft_hash=draft_hash,
+            resume_hash=resume_hash,
             approval=ApprovalRecord(
-                draft_hash="stale",
+                resume_hash="stale",
                 approved=True,
                 approved_at=datetime.now(UTC),
             ),
@@ -98,5 +98,5 @@ def test_export_rejects_stale_approval(tmp_path) -> None:
     except ValueError as error:
         assert "not valid" in str(error)
     else:
-        raise AssertionError("Stale approval must not export a draft.")
+        raise AssertionError("Stale approval must not export a resume.")
     store.close()

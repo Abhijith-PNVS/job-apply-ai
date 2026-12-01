@@ -24,7 +24,8 @@ from job_apply.documents import (
     read_resume,
 )
 from job_apply.foundry_model import build_foundry_chat_model
-from job_apply.foundry_workflow import HostedResult, build_hosted_graph
+from job_apply.foundry_workflow import HostedResult
+from job_apply.jd_resume import JDResumeResult, build_jd_resume_graph
 from job_apply.storage import ApplicationStatus, SQLiteApplicationStore
 
 
@@ -33,24 +34,25 @@ _MAX_TEXT_CHARACTERS = 100_000
 
 
 class ResumeGenerator(Protocol):
-    async def generate(self, resume_text: str, job_text: str) -> HostedResult: ...
+    async def generate(self, resume_text: str, job_text: str) -> HostedResult | JDResumeResult: ...
 
 
 class FoundryResumeGenerator:
     def __init__(self) -> None:
         self._graph = None
 
-    async def generate(self, resume_text: str, job_text: str) -> HostedResult:
+    async def generate(self, resume_text: str, job_text: str, *, diagnostics: bool = False) -> JDResumeResult:
         if self._graph is None:
-            self._graph = build_hosted_graph(build_foundry_chat_model())
+            self._graph = build_jd_resume_graph(build_foundry_chat_model())
         state = await self._graph.ainvoke(
-            {"messages": [{"role": "user", "content": f"RESUME:\n{resume_text}\n\nJOB DESCRIPTION:\n{job_text}"}]}
+            {"messages": [{"role": "user", "content": f"RESUME:\n{resume_text}\n\nJOB DESCRIPTION:\n{job_text}"}],
+             "diagnostics_enabled": diagnostics}
         )
-        return HostedResult.model_validate_json(state["messages"][-1].content)
+        return JDResumeResult.model_validate_json(state["messages"][-1].content)
 
 
 class GenerationResponse(BaseModel):
-    result: HostedResult
+    result: HostedResult | JDResumeResult
     source: str
 
 
@@ -278,7 +280,7 @@ def _dashboard_html() -> str:
 
     <section class="panel studio" aria-labelledby="studio-title">
       <div class="panel-head">
-        <div><h2 class="panel-title" id="studio-title">Tailored resume studio</h2><p class="panel-subtitle">Add your source resume and the complete job description. Foundry returns a grounded draft for local review.</p></div>
+        <div><h2 class="panel-title" id="studio-title">Tailored resume studio</h2><p class="panel-subtitle">Add your source resume and the complete job description. The resume supplies identity, education and employment periods. The job description drives proposed role titles, skills and STAR bullets for your review.</p></div>
       </div>
       <form id="generate-form">
         <div class="studio-grid">
@@ -294,6 +296,7 @@ def _dashboard_html() -> str:
         </div>
         <div class="studio-actions">
           <span class="studio-status" id="generation-status">Nothing leaves this local UI except the text sent to your configured Foundry project.</span>
+          <label><input type="checkbox" name="diagnostics" value="true"> Show run diagnostics (no resume text)</label>
           <button class="button primary" id="generate" type="submit"><span>Generate tailored resume</span></button>
         </div>
       </form>
@@ -301,7 +304,7 @@ def _dashboard_html() -> str:
 
     <section class="panel result" id="result" aria-live="polite">
       <div class="panel-head">
-        <div><h2 class="panel-title">Generated draft</h2><p class="panel-subtitle" id="result-status">Awaiting local review</p></div>
+        <div><h2 class="panel-title">Generated resume</h2><p class="panel-subtitle" id="result-status">Awaiting local review</p></div>
         <div class="nav-actions">
           <button class="button copy-button" id="copy-resume" type="button"><span>Copy Markdown</span></button>
           <button class="button download-resume" data-format="docx" type="button" disabled><span>Download DOCX</span></button>
@@ -311,10 +314,21 @@ def _dashboard_html() -> str:
       <div class="result-grid">
         <pre class="resume-output" id="resume-output"></pre>
         <aside class="review-output">
-          <p class="section-label">Technical review</p>
+          <p class="profile-headline" id="target-role" hidden></p>
+          <p class="section-label">Tech God · technical review (out of 100)</p>
+          <ul class="review-list" id="core-stack-gaps" hidden></ul>
+          <details id="diagnostics-panel" hidden><summary>Run diagnostics</summary><pre id="diagnostics-output"></pre></details>
           <div class="score" id="review-score">—</div>
           <p id="review-verdict" class="profile-headline"></p>
           <ul class="review-list" id="review-findings"></ul>
+          <p class="section-label" id="jd-match-score"></p>
+          <details><summary>Requirement checklist</summary><ul class="review-list" id="jd-requirements"></ul></details>
+          <details id="preference-panel" hidden><summary>Compare the previous version</summary>
+            <pre id="previous-version" style="white-space:pre-wrap"></pre>
+            <p>Optional human feedback: download one private preference example containing the job description and both resumes. Nothing is uploaded or used for training automatically.</p>
+            <button type="button" class="button" data-preference="final">Prefer final version</button>
+            <button type="button" class="button" data-preference="previous">Prefer previous version</button>
+          </details>
           <div class="boundary"><strong>Review required.</strong> Generation does not export, autofill, or submit an application.</div>
         </aside>
       </div>
@@ -332,7 +346,7 @@ def _dashboard_html() -> str:
           <div class="routing-card"><strong id="routing-decision">—</strong><span id="routing-checks"></span></div>
         </aside>
         <div class="requirements">
-          <table><thead><tr><th>Requirement</th><th>Priority / category</th><th>Evidence</th><th>Source evidence</th><th>Placement</th></tr></thead><tbody id="requirement-rows"></tbody></table>
+          <table><thead><tr><th>Requirement</th><th>Priority / category</th><th>Evidence</th><th>Source evidence</th><th>Suggested placement</th></tr></thead><tbody id="requirement-rows"></tbody></table>
         </div>
       </div>
       <div class="analysis-notes">
@@ -464,6 +478,19 @@ def _dashboard_html() -> str:
       document.getElementById("skills").innerHTML = `<span class="chip">Local only</span>`;
     }
 
+    let preferencePair = null;
+    document.querySelectorAll('[data-preference]').forEach(button => button.addEventListener('click', () => {
+      if (!preferencePair) return;
+      const {job, previous, final} = preferencePair;
+      const preferFinal = button.dataset.preference === 'final';
+      const record = {prompt: job, chosen: preferFinal ? final : previous, rejected: preferFinal ? previous : final};
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(record) + '\\n'], {type: 'application/jsonl'}));
+      link.download = 'private-resume-preference.jsonl';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 0);
+    }));
+
     async function generateResume(event) {
       event.preventDefault();
       const form = event.currentTarget;
@@ -473,22 +500,42 @@ def _dashboard_html() -> str:
       error.classList.remove("visible");
       button.disabled = true;
       status.classList.add("busy");
-      status.textContent = "Generating and independently reviewing the grounded draft…";
+      status.textContent = "Preparing your JD-based resume…";
       try {
-        const response = await fetch("/api/generate", { method: "POST", body: new FormData(form) });
+        preferencePair = null;
+        document.getElementById('preference-panel').hidden = true;
+        document.getElementById('previous-version').textContent = '';
+        const inputs = new FormData(form);
+        const response = await fetch("/api/generate", { method: "POST", body: inputs });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.detail || "Resume generation failed.");
         const result = payload.result;
+        const targetRole = result.target_role || result.match?.target_role || "";
+        document.getElementById("target-role").textContent = targetRole ? `Target role: ${targetRole}` : "";
+        document.getElementById("target-role").hidden = !targetRole;
         document.getElementById("resume-output").textContent = result.resume_markdown;
+        if (result.previous_resume && result.previous_resume !== result.resume_markdown) {
+          preferencePair = {job: inputs.get('job_description'), previous: result.previous_resume, final: result.resume_markdown};
+          document.getElementById('previous-version').textContent = result.previous_resume;
+          document.getElementById('preference-panel').hidden = false;
+        }
         document.querySelectorAll(".download-resume").forEach(element => { element.disabled = false; });
-        document.getElementById("review-score").textContent = result.review.score;
-        document.getElementById("review-verdict").textContent = `${result.review.verdict.toUpperCase()} · ${result.status.replaceAll("_", " ")}`;
-        document.getElementById("review-findings").innerHTML = (result.review.findings || []).map(item => `<li>${escapeHtml(item)}</li>`).join("") || "<li>No material findings.</li>";
+        const coreGaps = document.getElementById("core-stack-gaps");
+        coreGaps.hidden = !result.core_stack_gaps?.length;
+        coreGaps.innerHTML = (result.core_stack_gaps || []).map(gap => `<li><strong>Core stack:</strong> ${escapeHtml(gap)}</li>`).join("");
+        document.getElementById("diagnostics-panel").hidden = !result.diagnostics;
+        document.getElementById("diagnostics-output").textContent = result.diagnostics ? JSON.stringify(result.diagnostics, null, 2) : "";
+        document.getElementById("review-score").textContent = result.review?.score ?? "—";
+        document.getElementById("review-verdict").textContent = result.review ? `${result.review.verdict.toUpperCase()} · ${result.status.replaceAll("_", " ")}` : "JD-based resume ready for local review.";
+        document.getElementById("review-findings").innerHTML = result.review ? listItems([...new Set([...(result.review.off_target_passages || []).map(text => `Remove or refocus: ${text}`), ...(result.review.findings || []), ...result.review.revision_instructions])], "No material findings.") : "";
+        document.getElementById("jd-match-score").textContent = result.job_match_percent == null ? "" : `Resume coverage of JD requirements: ${result.job_match_percent}%`;
+        document.getElementById("jd-requirements").innerHTML = (result.review?.requirements || []).map(item => `<li><strong>${escapeHtml(item.requirement)}</strong> (${escapeHtml(item.priority)}, ${escapeHtml(item.coverage)}): ${escapeHtml(item.reason)}</li>`).join("");
+        document.getElementById("match-analysis").classList.remove("visible");
         renderMatchAnalysis(result);
         document.getElementById("result-status").textContent = result.requires_local_approval ? "Generated · local approval required" : "Generated";
         document.getElementById("result").classList.add("visible");
         document.getElementById("result").scrollIntoView({ behavior: "smooth", block: "start" });
-        status.textContent = "Draft generated. Review every claim before any local action.";
+        status.textContent = "Resume generated. Review every claim before any local action.";
       } catch (reason) {
         error.textContent = reason instanceof Error ? reason.message : "Unable to generate the resume.";
         error.classList.add("visible");
@@ -619,6 +666,7 @@ def create_app(
         resume_text: str = Form(default=""),
         job_description: str = Form(...),
         resume_file: UploadFile | None = File(default=None),
+        diagnostics: bool = Form(default=False),
     ) -> GenerationResponse:
         job_text = job_description.strip()
         if len(job_text) > _MAX_TEXT_CHARACTERS:
@@ -635,7 +683,12 @@ def create_app(
                 detail="Add a resume with at least 40 characters.",
             )
         try:
-            result = await generator.generate(source_resume, job_text)
+            if diagnostics:
+                if not isinstance(generator, FoundryResumeGenerator):
+                    raise HTTPException(status_code=422, detail="Diagnostics are unavailable for this generator.")
+                result = await generator.generate(source_resume, job_text, diagnostics=True)
+            else:
+                result = await generator.generate(source_resume, job_text)
         except HTTPException:
             raise
         except Exception as error:

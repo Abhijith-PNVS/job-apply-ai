@@ -41,7 +41,7 @@ The Applied AI sample has the clearer hierarchy and spacing. The Java sample fit
 
 Both formats remain:
 
-- US Letter with two pages as the target; exporters preserve all content rather than silently truncating overflow.
+- US Letter. Generated resumes use the three-page Classic ATS target; Dense Backend retains its two-page target. Exporters preserve all content rather than silently truncating overflow.
 - Single-column in semantic reading order.
 - Free of icons, charts, photos, rating bars, headers, and footers.
 - Built from normal text, paragraphs, bullets, tabs, and minimal alignment tables.
@@ -82,13 +82,14 @@ Rules:
 1. Start with a concrete ownership/action verb.
 2. Include enough situation or task context to explain why the work mattered.
 3. State the candidate's specific action, implementation, or decision.
-4. End with a measurable result when supported.
-5. Use a specific qualitative result when no verified metric exists.
-6. Never invent metrics, scale, ownership, technology, or outcomes.
-7. Ask the candidate when a result is important but unknown.
-8. Prefer one sentence and one to two rendered lines.
-9. Remove responsibility-only language such as “responsible for.”
-10. Avoid repeating the same action, technology list, or result across bullets.
+4. End with a measurable or specific qualitative result.
+5. The writer may propose metrics, scale, ownership, technologies, and outcomes
+   without requiring a matching source excerpt.
+6. Keep the candidate's name, contact information, employers, education, and
+   employment dates unchanged.
+7. Prefer one sentence and one to two rendered lines.
+8. Remove responsibility-only language such as “responsible for.”
+9. Avoid repeating the same action, technology list, or result across bullets.
 
 Example:
 
@@ -100,8 +101,7 @@ STAR fields are stored independently when available so the reviewer can challeng
 
 ## Density rules
 
-- Current or most relevant role: normally 6–10 bullets.
-- Earlier relevant roles: normally 4–6 bullets.
+- For generated resumes with a few roles, aim for 8–10 distinct bullets on recent or especially relevant roles and 5–8 on earlier roles. Use fewer for longer histories; never exceed 10 per role.
 - Projects: normally 2–3 bullets.
 - Bullets should prioritize distinct architecture, implementation, reliability, security, testing, operations, and impact evidence.
 - Page two should not be artificially filled; unused space is preferable to weak or repetitive content.

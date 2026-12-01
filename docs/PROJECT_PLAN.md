@@ -1,5 +1,11 @@
 # Job Apply AI — Complete Project Plan
 
+> Current writer direction: the default dashboard, hosted workflow, and CLI writer may
+> propose technologies, responsibilities, metrics, and accomplishments without source
+> verification. Source-evidence gates described below document earlier or alternative
+> workflows and do not constrain the current default writer. The local human approval
+> and external-action boundaries remain in effect.
+
 ## 1. Mission
 
 Build an AI-driven job-search system that maximizes relevant interview invitations, then helps convert those interviews into job offers.
@@ -20,7 +26,7 @@ Primary metric:
 interview conversion rate = interview invitations / unique applications confirmed submitted
 ```
 
-Exports and prepared drafts never enter the denominator. Each application moves through `prepared`, `submitted`, `interview`, and terminal outcome states with timestamps.
+Exports and prepared resumes never enter the denominator. Each application moves through `prepared`, `submitted`, `interview`, and terminal outcome states with timestamps.
 
 Supporting metrics:
 
@@ -51,7 +57,7 @@ Generate boldly → Label uncertainty → Review ruthlessly
 3. **Remain defensible.** Experience may be strategically reframed, expanded, reorganized, and tailored. Fabricated employers, dates, credentials, education, and experience are not permitted.
 4. **Label uncertainty.** Generated claims are classified as verified, reframed, inferred, stretch, unsupported, or candidate-confirmation-required.
 5. **Use review as a stress test.** Tech God challenges technical reality, chronology, architecture, ownership, production credibility, and interview defensibility.
-6. **Preserve user control.** The system may analyze and draft autonomously, but the user approves final resumes and external applications.
+6. **Preserve user control.** The system may analyze and resume autonomously, but the user approves final resumes and external applications.
 7. **Never overwrite the source.** Every tailored resume is saved as a new version.
 8. **Learn from outcomes.** Application and interview results update future matching, writing, and prioritization strategies.
 9. **Keep private data private.** Secrets and personal job-search documents remain local by default.
@@ -136,7 +142,7 @@ CLI / future local web UI
             ↓
 ┌───────────────────────────────────────┐
 │ Persistent Application State          │
-│ resume, job, drafts, reviews, outcome │
+│ resume, job, resumes, reviews, outcome │
 └───────────────────────────────────────┘
    ↓         ↓           ↓          ↓
  Agents   Domain Logic   Tools    Storage
@@ -166,27 +172,27 @@ flowchart TD
     match_resume_to_job --> match_decision
     match_decision -->|reject job|finish([END])
     match_decision -->|ask user|user_clarification
-    match_decision -->|continue|draft_gate
+    match_decision -->|continue|resume_gate
     user_clarification -->|candidate answer saved|match_resume_to_job
     user_clarification -->|job requirements changed|extract_job_requirements
     user_clarification -->|stop|finish
-    draft_gate -->|initial draft or rewrite with budget|generate_resume_draft
-    draft_gate -->|unchanged draft with new evidence|tech_god_review
-    draft_gate -->|revision limit reached|final_risk_report
-    generate_resume_draft --> tech_god_review
+    resume_gate -->|initial resume or rewrite with budget|generate_resume_resume
+    resume_gate -->|unchanged resume with new evidence|tech_god_review
+    resume_gate -->|revision limit reached|final_risk_report
+    generate_resume_resume --> tech_god_review
     tech_god_review --> review_decision
     review_decision -->|ask user|user_clarification
     review_decision -->|verification incomplete|final_risk_report
-    review_decision -->|revise|draft_gate
+    review_decision -->|revise|resume_gate
     review_decision -->|limit or stalled progress|final_risk_report
     review_decision -->|review ready and target reached|human_approval
     final_risk_report --> continuation_decision
     continuation_decision -->|stop|finish
     continuation_decision -->|provide missing facts|user_clarification
     continuation_decision -->|retry a now-available check|tech_god_review
-    continuation_decision -->|grant bounded extension|draft_gate
-    continuation_decision -->|review current eligible draft|human_approval
-    human_approval -->|revise|draft_gate
+    continuation_decision -->|grant bounded extension|resume_gate
+    continuation_decision -->|review current eligible resume|human_approval
+    human_approval -->|revise|resume_gate
     human_approval -->|reject|finish
     human_approval -->|approve|export_resume
     export_resume --> record_prepared_application
@@ -197,35 +203,35 @@ flowchart TD
 
 - Save the question, its origin (`match` or `review`), and the candidate's answer. Do not ask an already answered question again unless the answer is incomplete or new evidence conflicts with it.
 - Candidate answers update the candidate evidence, then return to `match_resume_to_job`. If the answer changes the job description or requirements, rerun `extract_job_requirements` first.
-- Invalidate downstream strategy, review results, and approval when their inputs change; retain earlier drafts and reports as history. The next writer call receives the refreshed match report, earlier draft, review findings, and new answers.
+- Invalidate downstream strategy, review results, and approval when their inputs change; retain earlier resumes and reports as history. The next writer call receives the refreshed match report, earlier resume, review findings, and new answers.
 - A review-origin clarification also goes through re-matching before revision. It never goes directly to export or reuses the earlier review as approval of changed content.
 - A clarification pause preserves the current revision count. Missing or invalid answers leave the run paused. Explicitly declining to continue ends the run without export; it does not invent an answer or retry the same question automatically.
 
 ### Review routing precedence
 
-Evaluate these conditions in order after each completed review. Reaching a limit stops further drafting, not the review of a draft already generated.
+Evaluate these conditions in order after each completed review. Reaching a limit stops further writing, not the review of a resume already generated.
 
 | Priority | Condition | Next step |
 |---|---|---|
 | 1 | User cancels the run | `END`, with no export |
 | 2 | A material finding needs candidate information | `user_clarification`, then re-match |
 | 3 | A required check is unavailable, or review output is invalid/incomplete | `final_risk_report`, then pause at `continuation_decision`; do not rewrite just to repeat the check |
-| 4 | Current draft is ready for human review and reaches the configured score target | `human_approval`, even if this was the last allowed revision |
+| 4 | Current resume is ready for human review and reaches the configured score target | `human_approval`, even if this was the last allowed revision |
 | 5 | Revision budget is exhausted or progress has stalled | `final_risk_report`, then `continuation_decision` |
-| 6 | Further revision is needed and budget remains | `draft_gate`, then writer and reviewer again |
+| 6 | Further revision is needed and budget remains | `resume_gate`, then writer and reviewer again |
 
-Ready for human review means the current draft has a valid, complete review, no unresolved critical or high-severity findings, and no unresolved material factual questions. All required checks must have run; any non-applicability must be explicitly justified under the rubric in section 8.4. The default score target is 85/100. A score alone does not establish readiness, and a reviewer pass means ready for human review, not permission to export.
+Ready for human review means the current resume has a valid, complete review, no unresolved critical or high-severity findings, and no unresolved material factual questions. All required checks must have run; any non-applicability must be explicitly justified under the rubric in section 8.4. The default score target is 85/100. A score alone does not establish readiness, and a reviewer pass means ready for human review, not permission to export.
 
 ### Revision budget and continuation
 
-- The initial completed draft is revision `0`. The default budget permits three additional completed drafts (`1` through `3`), each followed by Tech God review.
-- Every path into the writer passes through `draft_gate`, including user-requested revisions and returns from clarification. Resuming, re-matching, or rejecting a draft never resets the count.
-- After re-matching, `draft_gate` may send an unchanged draft directly to Tech God when newly supplied evidence changes its review inputs. This re-review does not consume a rewrite, even at the limit. If the text needs to change, the ordinary rewrite budget applies. The same unchanged draft and evidence cannot trigger repeated re-reviews automatically.
-- A failed or stalled loop produces a report containing the latest draft, findings, revision count, and stop reason. `continuation_decision` pauses for user input; it is not a dead-end report or an automatic retry.
-- The user can stop, supply missing facts, grant a finite number of additional revisions, or request final review of the current draft if it is ready for human review. Missing facts trigger re-matching but do not silently grant more revisions.
+- The initial completed resume is revision `0`. The default budget permits three additional completed resumes (`1` through `3`), each followed by Tech God review.
+- Every path into the writer passes through `resume_gate`, including user-requested revisions and returns from clarification. Resuming, re-matching, or rejecting a resume never resets the count.
+- After re-matching, `resume_gate` may send an unchanged resume directly to Tech God when newly supplied evidence changes its review inputs. This re-review does not consume a rewrite, even at the limit. If the text needs to change, the ordinary rewrite budget applies. The same unchanged resume and evidence cannot trigger repeated re-reviews automatically.
+- A failed or stalled loop produces a report containing the latest resume, findings, revision count, and stop reason. `continuation_decision` pauses for user input; it is not a dead-end report or an automatic retry.
+- The user can stop, supply missing facts, grant a finite number of additional revisions, or request final review of the current resume if it is ready for human review. Missing facts trigger re-matching but do not silently grant more revisions.
 - If verification was unavailable, the user can request one re-review after the missing source/check becomes available or invalid output is repaired. This consumes no writer revision. If still incomplete, it pauses again; it never starts an automatic verification-retry loop or reuses a stale score. Candidate answers still follow the clarification route.
 - An explicit extension increases `revision_limit` and starts a new progress-comparison window at the current revision. It preserves total revision and score history, preventing an immediate pause caused by the previous window's stalled scores.
-- The user may accept a below-target score only for a draft already ready for human review. That choice goes through `human_approval`; neither exhaustion nor risk acceptance authorizes export automatically.
+- The user may accept a below-target score only for a resume already ready for human review. That choice goes through `human_approval`; neither exhaustion nor risk acceptance authorizes export automatically.
 - Human rejection ends without export. A request to revise consumes the same remaining budget and returns to the reviewer before any later approval.
 - All input pauses (`user_clarification`, `continuation_decision`, and `human_approval`) validate the response. Missing, invalid, or unavailable choices keep the run paused; they never default to approval, another rewrite, or a budget extension. Explicit stop/cancel ends the run without export.
 
@@ -233,9 +239,9 @@ These are application routing decisions, not additional reasoning agents.
 
 ### Approval and side-effect invariants
 
-- Every draft has an immutable `draft_id` and SHA-256 content hash. Human approval records the exact draft hash, review ID, action, and timestamp; any text, evidence, job, or review change invalidates that approval.
-- Export verifies the bound approval immediately before writing. A previous decision cannot authorize a revised draft.
-- Export paths are deterministic for an application and draft version. Export, prepared-application creation, and later submission confirmation use stable operation IDs and upsert/unique constraints so replay after a checkpoint failure cannot create duplicates.
+- Every resume has an immutable `resume_id` and SHA-256 content hash. Human approval records the exact resume hash, review ID, action, and timestamp; any text, evidence, job, or review change invalidates that approval.
+- Export verifies the bound approval immediately before writing. A previous decision cannot authorize a revised resume.
+- Export paths are deterministic for an application and resume version. Export, prepared-application creation, and later submission confirmation use stable operation IDs and upsert/unique constraints so replay after a checkpoint failure cannot create duplicates.
 - Export creates a `prepared` application only. The application becomes `submitted` through a separate explicit confirmation containing submission time. Conversion metrics count unique `submitted` applications, never exports.
 - Non-idempotent external submission remains a separate approval-gated node in a later milestone.
 
@@ -245,10 +251,10 @@ The implemented Foundry-hosted path runs as one no-question generation request:
 
 ```text
 JD-only analysis → evidence linking → deterministic placement planning
-→ matching → drafting → deterministic verification → independent review → routing
+→ matching → writing → deterministic verification → independent review → routing
 ```
 
-The dashboard's **Generate tailored resume** action runs the full sequence. It does not ask clarification questions during the run; missing candidate support remains visible as a gap. The returned draft is never authorization to export, fill, or submit.
+The dashboard's **Generate tailored resume** action runs the full sequence. It does not ask clarification questions during the run; missing candidate support remains visible as a gap. The returned resume is never authorization to export, fill, or submit.
 
 ### 7A.1 JD-only hierarchy and role identity
 
@@ -286,11 +292,11 @@ The same deterministic calculation is exposed overall and by priority/category. 
 
 ### 7A.3 Binding placement and deterministic verification
 
-Application code converts every requirement into one priority-ordered placement. Exact and transferable evidence is bound to the first intended non-omit section. Unsupported or contradictory evidence becomes `gap_only` with section `omit`; it is context for a visible gap, never a writing instruction to fabricate a claim.
+Application code converts every requirement into one priority-ordered placement. The first intended non-omit section is a suggestion, not a required keyword placement. Unsupported or contradictory evidence becomes `gap_only` with section `omit`; it is context for a visible gap, never a writing instruction to fabricate a claim.
 
 Before model review, the deterministic verifier checks:
 
-- every supported placement occurs in its assigned section, with explicit P0/P1 drop findings;
+- directly supported P0/P1 requirements appear in the resume, allowing cited accomplishments instead of literal JD wording for non-tool requirements; lower-priority and transferable evidence need not be repeated;
 - gap-only labels are not claimed and named tools have exact backed placements;
 - required ATS headings and experience-block structure;
 - immutable name, contact, employers, historical titles, employment dates, and education;
@@ -300,13 +306,13 @@ The writer may select, combine, reword, and reorder supported accomplishments wi
 
 ### 7A.4 Hierarchical review and dashboard analysis
 
-Independent review proceeds in hiring-decision order: role identity/seniority, mandatory qualifications, core ownership/scope, exact tools, preferred qualifications, evidence integrity, then identity/chronology. Routing requires both model review and deterministic verification. Fixable draft defects may consume up to two rewrites. Unsupported P0 requirements and missing exact direct-management evidence for a manager target are unresolvable source gaps; they remain visible and stop the fabrication loop.
+Independent review proceeds in hiring-decision order: role identity/seniority, mandatory qualifications, core ownership/scope, exact tools, preferred qualifications, evidence integrity, then identity/chronology. Routing requires both model review and deterministic verification. Fixable resume defects may consume up to two rewrites. Unsupported P0 requirements and missing exact direct-management evidence for a manager target are unresolvable source gaps; they remain visible and stop the fabrication loop.
 
 The local dashboard shows target role identity, weighted coverage overall/by priority/by category, every requirement's priority/category/evidence state/citations/placement, exact-tool status, unsupported gaps, verifier findings, and model/verifier routing checks.
 
 ### 7A.5 Execution boundary
 
-The hosted LangGraph performs reasoning only and returns `requires_local_approval=true` and `automatic_submission_permitted=false`. Resume export, browser fill, and application submission are local actions behind their own approval boundaries. The existing browser adapter fills only an exact approved plan and has no submit method; local export verifies approval against the current draft hash. Candidate identity and chronology stay immutable throughout hosted generation.
+The hosted LangGraph performs reasoning only and returns `requires_local_approval=true` and `automatic_submission_permitted=false`. Resume export, browser fill, and application submission are local actions behind their own approval boundaries. The existing browser adapter fills only an exact approved plan and has no submit method; local export verifies approval against the current resume hash. Candidate identity and chronology stay immutable throughout hosted generation.
 
 ## 8. Reusable agents
 
@@ -339,7 +345,7 @@ Detailed design: [Resume Matcher Agent Specification](./RESUME_MATCHER.md)
 
 ### 8.3 Resume Writer
 
-Purpose: create the strongest job-specific resume draft from the selected strategy.
+Purpose: create the strongest job-specific resume from the selected strategy.
 
 Responsibilities:
 
@@ -354,7 +360,7 @@ Responsibilities:
 
 ### 8.4 Tech God — Principal Technical Reviewer
 
-Purpose: independently stress-test the completed resume draft.
+Purpose: independently stress-test the completed resume.
 
 Review dimensions:
 
@@ -378,9 +384,9 @@ Tech God returns findings, not silent edits. Each finding contains severity, evi
 
 #### Review policy v1
 
-Use the candidate's original eight scoring weights below. The 85-point target and two-point progress threshold are initial product settings to evaluate with fixtures, not calibrated interview probabilities. Review the draft relative to the target role and its actual claims: a junior resume does not need architectural leadership, enterprise-scale deployments, or numerical business metrics to be credible.
+Use the candidate's original eight scoring weights below. The 85-point target and two-point progress threshold are initial product settings to evaluate with fixtures, not calibrated interview probabilities. Review the resume relative to the target role and its actual claims: a junior resume does not need architectural leadership, enterprise-scale deployments, or numerical business metrics to be credible.
 
-The reviewer must see the original candidate evidence and the current draft, not just the writer's explanation. Original resume text is a candidate assertion, not independent proof. Rephrasing a claim or explaining it fluently does not upgrade its evidence status. Interview defensibility here measures how well the documented claims support technical questioning, not the candidate's demonstrated interview performance.
+The reviewer must see the original candidate evidence and the current resume, not just the writer's explanation. Original resume text is a candidate assertion, not independent proof. Rephrasing a claim or explaining it fluently does not upgrade its evidence status. Interview defensibility here measures how well the documented claims support technical questioning, not the candidate's demonstrated interview performance.
 
 ##### Scorecard
 
@@ -420,9 +426,9 @@ review_score = 100 * sum(category_weight * rating / 4)
 - With all eight categories applicable, the denominator is 100 and the score is the sum of weighted category points. All ratings at 3 yield 75; all at 4 yield 100.
 - Compare unrounded scores to the target and progress threshold. Round only for display. The arithmetic is deterministic for fixed ratings; model-assigned ratings still require evaluation.
 - Missing context yields a supported finding or candidate question. An unavailable source, failed tool, or invalid result yields `needs_verification`, not a fabricated rating.
-- A category may be `not_applicable` only when there is genuinely no claim or target-role requirement to evaluate in that category. Store a reason and fix applicability from the base resume, candidate evidence, and job before iterative drafting. The writer cannot remove a difficult claim to shrink the denominator; a genuinely absent category earns no automatic full marks.
+- A category may be `not_applicable` only when there is genuinely no claim or target-role requirement to evaluate in that category. Store a reason and fix applicability from the base resume, candidate evidence, and job before iterative writing. The writer cannot remove a difficult claim to shrink the denominator; a genuinely absent category earns no automatic full marks.
 - Require at least 80 of the original 100 possible points to be applicable for an automated pass. Display assessed weight alongside the normalized score. Below that coverage, return `needs_verification` for manual rubric/scope review, not repeated rewriting.
-- If any applicable category is unassessed, or applicable weight is zero, set the overall score to `null` and do not declare a pass. Preserve completed category assessments for display. Do not copy a score from a previous draft.
+- If any applicable category is unassessed, or applicable weight is zero, set the overall score to `null` and do not declare a pass. Preserve completed category assessments for display. Do not copy a score from a previous resume.
 
 ##### Severity and readiness
 
@@ -452,11 +458,11 @@ The below-target option in section 7 relaxes only the numerical target. It never
 - Meaningful progress is either a score increase of at least 2 unrounded points, or resolution of an existing critical/high finding, with no new critical/high finding and no existing blocker becoming more severe. Stable finding IDs and recorded resolutions prevent renamed findings from counting as fixes.
 - Two consecutive comparable rewrites without meaningful progress mean stalled progress. This requires three completed comparable reviews: baseline, rewrite 1, and rewrite 2. New blockers are regression, even if the score rises.
 - After job/evidence/rubric/applicability changes, establish a new baseline at the next completed review. Retain earlier scores but do not compare across contexts. This does not reset the total rewrite count or extend its limit.
-- An explicitly granted extension starts a new progress window as described in section 7. A passing final draft reaches approval before stall/limit handling.
+- An explicitly granted extension starts a new progress window as described in section 7. A passing final resume reaches approval before stall/limit handling.
 
 ##### Stored review record and first-release boundary
 
-Store `rubric_version`, scoring configuration, draft/evidence/job references, applicability and assessed weight, category ratings with rationales, findings with stable IDs and resolution history, unanswered questions, source citations, review completeness, overall score, and the derived verdict. References identify the inputs actually reviewed; version-bound export approval is still a separate follow-up design.
+Store `rubric_version`, scoring configuration, resume/evidence/job references, applicability and assessed weight, category ratings with rationales, findings with stable IDs and resolution history, unanswered questions, source citations, review completeness, overall score, and the derived verdict. References identify the inputs actually reviewed; version-bound export approval is still a separate follow-up design.
 
 Milestone 0 uses synthetic reviewer fixtures. Milestone 1 may use supplied official-source excerpts or curated chronology fixtures; live technology lookup remains later work. If a real claim needs a source that is unavailable, return `needs_verification` instead of pretending that chronology passed. Missing optional interview practice does not block an otherwise complete document review.
 
@@ -498,9 +504,9 @@ job_description
 job_requirements
 match_report
 strategy
-current_resume_draft
-draft_id
-draft_hash
+current_resume_resume
+resume_id
+resume_hash
 edit_operations
 claim_evidence_map
 review_findings
@@ -710,7 +716,7 @@ Dependencies will be pinned only after a small compatibility spike confirms the 
 
 - Resume input: pasted text or `.txt`.
 - Job input: pasted text or `.txt`.
-- Output: structured JSON report and Markdown resume draft.
+- Output: structured JSON report and Markdown resume.
 
 ### MVP
 
@@ -733,7 +739,7 @@ Dependencies will be pinned only after a small compatibility spike confirms the 
 - Reject path traversal and unsupported file types.
 - Redact secrets and personal data from logs.
 - Do not log complete resumes by default.
-- Keep `.env`, candidate data, drafts, and exports outside Git.
+- Keep `.env`, candidate data, resumes, and exports outside Git.
 - Require approval before exporting a final resume or submitting an application.
 - Record which resume version was used for every application.
 - Never silently change employers, dates, education, or credentials.
@@ -761,7 +767,7 @@ Dependencies will be pinned only after a small compatibility spike confirms the 
 
 - Happy path from inputs to export.
 - Low match exits early.
-- Tech God sends the draft back for revision.
+- Tech God sends the resume back for revision.
 - Missing information interrupts and resumes correctly.
 - Candidate clarification refreshes the match report before the writer runs again.
 - Changed job requirements are re-extracted before re-matching.
@@ -773,7 +779,7 @@ Dependencies will be pinned only after a small compatibility spike confirms the 
 - Unresolved critical findings cannot bypass review through the continuation branch.
 - Human rejection ends without export.
 - Checkpoint recovery resumes the correct node.
-- Approval for an earlier draft hash cannot authorize a changed draft.
+- Approval for an earlier resume hash cannot authorize a changed resume.
 - Replaying export/preparation with the same operation ID does not duplicate an artifact or application.
 - Exported-but-unsubmitted resumes do not affect interview-conversion metrics.
 
@@ -816,9 +822,9 @@ Use synthetic fixtures in the repository. Real resumes and application data rema
 - [x] Preserve `any` alternatives and calculate evidence-linked required/preferred/overall coverage.
 - [x] Build match → generate → review → revise routing.
 - [x] Accept pasted resume and job text through the CLI defaults or text files.
-- [x] Retain the structured match report, resume draft, and review result in graph state.
+- [x] Retain the structured match report, resume, and review result in graph state.
 - [x] Add a maximum revision limit and resumable human decision.
-- [x] Bind human decisions to the current draft hash.
+- [x] Bind human decisions to the current resume hash.
 - [x] Implement the review-policy-v1 category model and deterministic pass/revise/clarification/verification calculator with focused fixtures.
 - [x] `requirement-first-docs`: document the implemented JD-only hierarchy, evidence contract, weighted coverage, binding placement, verification, review routing, dashboard analysis, and local approval boundaries.
 - [x] `hierarchical-review-routing`: gate readiness on model and deterministic review, prioritize hiring hierarchy, and stop unresolvable P0/manager source gaps without fabrication loops.
@@ -828,7 +834,7 @@ Use synthetic fixtures in the repository. Real resumes and application data rema
 
 - [x] Add durable SQLite checkpoints and local application storage.
 - [x] Resume interrupted runs by `thread_id` after reopening the checkpoint database.
-- [x] Add typed human approval interrupts bound to the exact draft hash.
+- [x] Add typed human approval interrupts bound to the exact resume hash.
 - [x] Add approval-validated, replay-safe Markdown export.
 - [x] Separate `prepared` applications from explicit submission confirmation and metrics.
 - [x] Add typed candidate-clarification interrupts that save answers as evidence and re-run matching without repeating answered questions.
@@ -846,7 +852,7 @@ Use synthetic fixtures in the repository. Real resumes and application data rema
 ### Milestone 4 — Job pipeline (foundation complete)
 
 - [x] Track prepared/submitted/interview/offer/rejection application states in SQLite.
-- [x] Associate every prepared application with its approved draft hash and artifact.
+- [x] Associate every prepared application with its approved resume hash and artifact.
 - [x] Add a localhost dashboard with pipeline and conversion metrics.
 - [x] Add replay-safe event storage and status updates.
 - [ ] Add reminders and richer follow-up scheduling.
@@ -875,11 +881,11 @@ The first coding slice is complete when it can:
 1. Accept pasted resume text and job-description text.
 2. Extract structured job requirements.
 3. Produce an evidence-linked match report.
-4. Generate a tailored Markdown resume draft.
+4. Generate a tailored Markdown resume.
 5. Run an independent Tech God review.
-6. Revise the draft at least once from reviewer findings.
+6. Revise the resume at least once from reviewer findings.
 7. Stop safely at the configured revision limit.
-8. Display the final draft, match score, review score, and unresolved risks.
+8. Display the final resume, match score, review score, and unresolved risks.
 9. Run through automated tests without requiring document parsing or a database.
 
 ## 21. MVP acceptance criteria
@@ -902,7 +908,7 @@ The MVP is complete when it can:
 Milestone 0 now proves this executable graph:
 
 ```text
-START → generate_draft → review_draft
+START → generate_resume → review_resume
           ↑                ↓
           └── revise ──────┘
                     ↓

@@ -8,12 +8,11 @@ from dataclasses import dataclass
 from job_apply.models import (
     CoveragePlacement,
     CoveragePlacementPlan,
-    DraftVerificationFinding,
-    DraftVerificationResult,
+    ResumeVerificationFinding,
+    ResumeVerificationResult,
     PlacementTreatment,
     RequirementCategory,
     RequirementPriority,
-    ResumePlacement,
     VerificationCode,
 )
 
@@ -30,13 +29,6 @@ _REQUIRED_HEADINGS = (
     "PROFESSIONAL EXPERIENCE",
     "EDUCATION",
 )
-_SECTION_BY_PLACEMENT = {
-    ResumePlacement.SUMMARY: "PROFESSIONAL SUMMARY",
-    ResumePlacement.TECHNICAL_SKILLS: "TECHNICAL SKILLS",
-    ResumePlacement.EXPERIENCE: "PROFESSIONAL EXPERIENCE",
-    ResumePlacement.PROJECTS: "PROJECTS",
-    ResumePlacement.EDUCATION: "EDUCATION",
-}
 _STOPWORDS = {
     "a", "an", "and", "as", "at", "be", "by", "for", "from", "in", "of",
     "on", "or", "the", "to", "using", "with", "experience", "knowledge",
@@ -91,6 +83,14 @@ def _label_present(label: str, content: str) -> bool:
     content_tokens = _tokens(content)
     threshold = 1.0 if len(label_tokens) <= 2 else 0.75
     return len(label_tokens & content_tokens) / len(label_tokens) >= threshold
+
+
+def _placement_named(placement: CoveragePlacement, content: str) -> bool:
+    if placement.category is RequirementCategory.EXACT_TOOL_FRAMEWORK:
+        return re.search(
+            rf"(?<![\w+#]){re.escape(placement.label)}(?![\w+#])", content, re.I
+        ) is not None
+    return _label_present(placement.label, content)
 
 
 def _evidence_present(placement: CoveragePlacement, content: str) -> bool:
@@ -195,8 +195,8 @@ def _finding(
     placement: CoveragePlacement | None = None,
     expected: str | None = None,
     observed: str | None = None,
-) -> DraftVerificationFinding:
-    return DraftVerificationFinding(
+) -> ResumeVerificationFinding:
+    return ResumeVerificationFinding(
         code=code,
         message=message,
         requirement_id=placement.requirement_id if placement else None,
@@ -207,12 +207,12 @@ def _finding(
     )
 
 
-def verify_draft(
+def verify_resume(
     markdown: str,
     source_resume: str,
     plan: CoveragePlacementPlan,
-) -> DraftVerificationResult:
-    findings: list[DraftVerificationFinding] = []
+) -> ResumeVerificationResult:
+    findings: list[ResumeVerificationFinding] = []
     headings, sections = _parse_sections(markdown)
 
     duplicates = {heading for heading in headings if headings.count(heading) > 1}
@@ -233,45 +233,39 @@ def verify_draft(
     if re.search(r"(?m)^(?:####|>|```|\|.+\|)$", markdown):
         findings.append(_finding(
             VerificationCode.TEMPLATE_STRUCTURE,
-            "Draft contains unsupported Markdown structure.",
+            "Resume contains unsupported Markdown structure.",
             "Remove tables, code fences, blockquotes, and extra heading levels.",
         ))
 
     for placement in plan.placements:
         if placement.treatment is PlacementTreatment.GAP_ONLY:
-            if _label_present(placement.label, markdown):
+            if _placement_named(placement, markdown):
                 findings.append(_finding(
                     VerificationCode.GAP_LABEL_CLAIMED,
-                    f"Gap-only label '{placement.label}' appears as a draft claim.",
+                    f"Gap-only label '{placement.label}' appears as a resume claim.",
                     f"Remove the unsupported or contradictory claim '{placement.label}'.",
                     placement=placement,
                     observed=placement.label,
                 ))
             continue
-        section_name = _SECTION_BY_PLACEMENT[placement.section]
-        section = sections.get(section_name)
-        section_content = section.content if section else ""
-        present = (
-            _label_present(placement.label, section_content)
-            if placement.treatment is PlacementTreatment.EXACT
-            else _evidence_present(placement, section_content)
+        if placement.treatment is not PlacementTreatment.EXACT or placement.priority not in {
+            RequirementPriority.P0, RequirementPriority.P1,
+        }:
+            continue
+        present = any(
+            _placement_named(placement, line) or (
+                placement.category is not RequirementCategory.EXACT_TOOL_FRAMEWORK
+                and _evidence_present(placement, line)
+            )
+            for section in sections.values() for line in section.content.splitlines()
         )
         if not present:
             findings.append(_finding(
-                VerificationCode.MISSING_PLACEMENT,
-                f"Supported placement '{placement.label}' is absent from {section_name}.",
-                f"Add the cited, evidence-bounded placement for '{placement.label}' to "
-                f"{section_name}; do not substitute another section.",
+                VerificationCode.DROPPED_PRIORITY_LABEL,
+                f"Direct evidence for {placement.priority} requirement '{placement.label}' is missing.",
+                "Restore the relevant source achievement once in the most natural section.",
                 placement=placement,
-                expected=section_name,
             ))
-            if placement.priority in {RequirementPriority.P0, RequirementPriority.P1}:
-                findings.append(_finding(
-                    VerificationCode.DROPPED_PRIORITY_LABEL,
-                    f"Supported {placement.priority} label '{placement.label}' was dropped.",
-                    f"Restore the supported {placement.priority} placement using its cited evidence.",
-                    placement=placement,
-                ))
 
     exact_tools = [
         placement for placement in plan.placements
@@ -283,16 +277,12 @@ def verify_draft(
         if placement.category is RequirementCategory.EXACT_TOOL_FRAMEWORK
     ]
     for placement in all_named_tools:
-        if not _label_present(placement.label, markdown):
+        if not _placement_named(placement, markdown):
             continue
         backed = next(
             (
                 exact for exact in exact_tools
                 if normalize_text(exact.label) == normalize_text(placement.label)
-                and _label_present(
-                    exact.label,
-                    sections.get(_SECTION_BY_PLACEMENT[exact.section], MarkdownSection("", "", 0, 0)).content,
-                )
             ),
             None,
         )
@@ -306,10 +296,10 @@ def verify_draft(
             ))
 
     source_values = _identity_values(source_resume)
-    draft_norm = normalize_text(markdown)
+    resume_norm = normalize_text(markdown)
     for field in plan.immutable_source_fields:
         for value in source_values.get(field, []):
-            if normalize_text(value) and normalize_text(value) not in draft_norm:
+            if normalize_text(value) and normalize_text(value) not in resume_norm:
                 findings.append(_finding(
                     VerificationCode.IMMUTABLE_IDENTITY_CHANGED,
                     f"Immutable {field} value '{value}' is missing or altered.",
@@ -351,10 +341,10 @@ def verify_draft(
     if source_blocks and len(blocks) != len(source_blocks):
         findings.append(_finding(
             VerificationCode.EXPERIENCE_STRUCTURE,
-            "Draft does not retain every source role exactly once.",
+            "Resume does not retain every source role exactly once.",
             "Restore every source role as one contiguous Professional Experience block.",
             expected=str(len(source_blocks)),
             observed=str(len(blocks)),
         ))
 
-    return DraftVerificationResult.from_findings(findings)
+    return ResumeVerificationResult.from_findings(findings)

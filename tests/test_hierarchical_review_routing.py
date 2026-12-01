@@ -1,8 +1,8 @@
 from job_apply.foundry_workflow import HostedReview, _review_routing_status
 from job_apply.models import (
     CoverageSummary,
-    DraftVerificationFinding,
-    DraftVerificationResult,
+    ResumeVerificationFinding,
+    ResumeVerificationResult,
     EvidenceState,
     RequirementLabel,
     RequirementTailoringContract,
@@ -61,7 +61,7 @@ def passing_review() -> HostedReview:
 
 def test_routing_ready_only_when_model_and_verifier_pass() -> None:
     routing = _review_routing_status(
-        contract(), passing_review(), DraftVerificationResult.from_findings([])
+        contract(), passing_review(), ResumeVerificationResult.from_findings([])
     )
 
     assert routing.decision == "ready"
@@ -71,10 +71,10 @@ def test_routing_ready_only_when_model_and_verifier_pass() -> None:
     assert routing.source_gaps == []
 
 
-def test_routing_revises_fixable_draft_violation() -> None:
-    verification = DraftVerificationResult.from_findings(
+def test_routing_revises_fixable_resume_violation() -> None:
+    verification = ResumeVerificationResult.from_findings(
         [
-            DraftVerificationFinding(
+            ResumeVerificationFinding(
                 code=VerificationCode.MISSING_PLACEMENT,
                 message="Supported P0 management placement is absent.",
                 requirement_id="req-manager",
@@ -98,7 +98,7 @@ def test_routing_stops_on_unresolvable_manager_identity_gap() -> None:
     routing = _review_routing_status(
         contract(manager_state=EvidenceState.UNSUPPORTED),
         passing_review(),
-        DraftVerificationResult.from_findings([]),
+        ResumeVerificationResult.from_findings([]),
     )
 
     assert routing.decision == "unresolvable_source_gap"

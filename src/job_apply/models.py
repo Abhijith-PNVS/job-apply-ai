@@ -329,7 +329,7 @@ class CoveragePlacementPlan(BaseModel):
                 instruction = "Place only the exact claim proven by the cited source evidence."
             elif requirement.evidence_state is EvidenceState.TRANSFERABLE:
                 instruction = (
-                    "Place the cited source technology or experience only as transferable; "
+                    "If useful, describe the cited accomplishment without explaining transferability; "
                     "do not claim the exact JD label unless the source says it."
                 )
             else:
@@ -379,7 +379,7 @@ class VerificationCode(StrEnum):
     EMPLOYER_NOT_CONTIGUOUS = "employer_not_contiguous"
 
 
-class DraftVerificationFinding(BaseModel):
+class ResumeVerificationFinding(BaseModel):
     code: VerificationCode
     severity: VerificationSeverity = VerificationSeverity.ERROR
     message: str = Field(min_length=1)
@@ -390,9 +390,9 @@ class DraftVerificationFinding(BaseModel):
     revision_instruction: str = Field(min_length=1)
 
 
-class DraftVerificationResult(BaseModel):
+class ResumeVerificationResult(BaseModel):
     passed: bool
-    findings: list[DraftVerificationFinding] = Field(default_factory=list)
+    findings: list[ResumeVerificationFinding] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_passed(self) -> Self:
@@ -405,7 +405,7 @@ class DraftVerificationResult(BaseModel):
 
     @classmethod
     def from_findings(
-        cls, findings: list[DraftVerificationFinding]
+        cls, findings: list[ResumeVerificationFinding]
     ) -> Self:
         return cls(
             passed=not any(
@@ -420,8 +420,8 @@ class ReviewVerdict(StrEnum):
     REVISE = "revise"
 
 
-class DraftResult(BaseModel):
-    content: str = Field(description="Complete resume draft in Markdown.")
+class ResumeResult(BaseModel):
+    content: str = Field(description="Complete resume in Markdown.")
     change_summary: list[str] = Field(default_factory=list)
 
 
@@ -434,7 +434,7 @@ class ReviewResult(BaseModel):
 
 class HumanDecision(BaseModel):
     action: Literal["approve", "revise", "stop"]
-    draft_hash: str
+    resume_hash: str
     note: str = ""
     additional_revisions: int = Field(default=0, ge=0, le=5)
 
@@ -455,8 +455,8 @@ class WorkflowState(TypedDict):
     match_report: NotRequired[dict[str, object]]
     requirement_contract: NotRequired[dict[str, object]]
     coverage_placement_plan: NotRequired[dict[str, object]]
-    draft: NotRequired[dict[str, object]]
-    draft_hash: NotRequired[str]
+    resume: NotRequired[dict[str, object]]
+    resume_hash: NotRequired[str]
     review: NotRequired[dict[str, object]]
     review_history: NotRequired[list[dict[str, object]]]
     revision_feedback: NotRequired[list[str]]

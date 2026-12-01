@@ -223,9 +223,7 @@ def test_foundry_workflow_rejects_pass_below_score_threshold() -> None:
 def test_hosted_prompts_require_source_grounding_and_percentage_coverage() -> None:
     assert "Coverage is calculated by" in _MATCHER_PROMPT
     assert "do not calculate, estimate, or override" in _MATCHER_PROMPT
-    assert "mandatory, not a" in _WRITER_PROMPT
-    assert "every supported P0/P1" in _WRITER_PROMPT
-    assert "every supported P2/P3" in _WRITER_PROMPT
+    assert "Start with the original as the baseline" in _WRITER_PROMPT
     assert "gap-only unsupported or" in _WRITER_PROMPT
     assert "must never appear as a candidate claim" in _WRITER_PROMPT
     assert "name and contact details, employer names, historical job titles" in _WRITER_PROMPT
@@ -233,7 +231,6 @@ def test_hosted_prompts_require_source_grounding_and_percentage_coverage() -> No
     assert "reorder supported" in _WRITER_PROMPT
     assert "marks that exact tool/framework placement as `exact`" in _WRITER_PROMPT
     assert "Never add" in _WRITER_PROMPT
-    assert "never omit a section required" in _WRITER_PROMPT
     assert "Optimize the resume for the target job" in _WRITER_PROMPT
     assert "direct or transferable evidence" in _WRITER_PROMPT
     assert "never convert transferable experience" in _WRITER_PROMPT
@@ -251,7 +248,7 @@ def test_hosted_prompts_require_source_grounding_and_percentage_coverage() -> No
     assert "candidate identity and chronology" in _REVIEWER_PROMPT
     assert "unsupported" in _REVIEWER_PROMPT
     assert "binding coverage placement contract" in _REVIEWER_PROMPT
-    assert "omits any supported placement from its assigned section" in _REVIEWER_PROMPT
+    assert "Compare the resume" in _REVIEWER_PROMPT
     assert "gap-only label" in _REVIEWER_PROMPT
     assert "Review target-job coverage before source preservation" in _REVIEWER_PROMPT
     assert "resolve an identified blocker" in _REVIEWER_PROMPT

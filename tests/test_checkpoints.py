@@ -31,7 +31,7 @@ def test_interrupted_run_resumes_after_checkpointer_reopens(tmp_path) -> None:
             Command(
                 resume={
                     "action": "approve",
-                    "draft_hash": paused["draft_hash"],
+                    "resume_hash": paused["resume_hash"],
                     "note": "",
                     "additional_revisions": 0,
                 }
@@ -40,4 +40,4 @@ def test_interrupted_run_resumes_after_checkpointer_reopens(tmp_path) -> None:
         )
 
     assert completed["status"] == "approved"
-    assert completed["draft_hash"] == paused["draft_hash"]
+    assert completed["resume_hash"] == paused["resume_hash"]

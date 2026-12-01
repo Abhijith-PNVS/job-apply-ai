@@ -278,8 +278,7 @@ def test_jd_analysis_is_isolated_and_linking_preserves_transferable_boundaries()
     assert '"requirement_id":"req-langchain"' in model.writer_prompt
     assert '"treatment":"transferable"' in model.writer_prompt
     assert '"section":"technical_skills"' in model.writer_prompt
-    assert "every supported P0/P1" in model.writer_system_prompt
-    assert "every supported P2/P3" in model.writer_system_prompt
+    assert "Keep gap analysis out" in model.writer_system_prompt
     assert "BINDING COVERAGE PLACEMENT CONTRACT" in model.reviewer_prompt
 
 
