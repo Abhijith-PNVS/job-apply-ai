@@ -79,18 +79,34 @@ def test_docx_and_pdf_export_are_readable(tmp_path) -> None:
 
 def test_markdown_docx_and_pdf_exports_are_readable(tmp_path) -> None:
     markdown = (
-        "```markdown\n# Ada Candidate\n\n*Python Engineer*\n\n## Skills\n\n"
-        "- **Python** and [Azure](https://azure.microsoft.com)\n"
+        "```markdown\n# Ada Candidate\n"
+        "San Diego, CA | 555-0100 | ada_lovelace_dev@example.com\n\n"
+        "## Professional Summary\n"
+        "*Python Engineer* building reliable systems.\n\n"
+        "## Technical Skills\n"
+        "- **Languages:** Python and [Azure](https://azure.microsoft.com)\n\n"
+        "## Professional Experience\n"
+        "### Example Corp | 2022 - Present\n"
+        "*Senior Engineer | Remote*\n"
         r"> Built `reliable` systems with ~~legacy~~ tooling and \[evaluation\]." "\n"
         "1. Automated testing\n---\n```"
     )
     docx_path = export_markdown_docx(markdown, tmp_path / "resume.docx")
     pdf_path = export_markdown_pdf(markdown, tmp_path / "resume.pdf")
 
-    assert "Ada Candidate" in read_resume(docx_path)
+    document = Document(docx_path)
+    assert document.paragraphs[0].text == "ADA CANDIDATE"
+    assert document.paragraphs[0].alignment == 1
+    assert document.paragraphs[0].runs[0].font.size.pt == 25.0
+    assert "EXAMPLE CORP\t2022 - Present" in [paragraph.text for paragraph in document.paragraphs]
+    assert "Senior Engineer\tRemote" in [paragraph.text for paragraph in document.paragraphs]
+
     for path in (docx_path, pdf_path):
         text = read_resume(path)
+        assert "ada_lovelace_dev@example.com" in text
         assert "Python Engineer" in text
+        assert "Example Corp".upper() in text.upper()
+        assert "2022 - Present" in text
         assert "Python" in text
         assert "Built reliable systems with legacy tooling and [evaluation]." in text
         assert "Automated testing" in text

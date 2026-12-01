@@ -103,13 +103,34 @@ def _resolve_public_addresses(hostname: str) -> list[str]:
     return sorted(addresses)
 
 
-def _validate_public_url(url: str, resolver=_resolve_public_addresses) -> None:
+def _validate_public_url(url: str, resolver=_resolve_public_addresses) -> list[str]:
     parts = urlsplit(url)
     if parts.scheme.casefold() != "https" or not parts.hostname:
         raise ValueError("Scraping is limited to public HTTPS URLs.")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("Scraping URLs must not contain embedded credentials.")
     addresses = resolver(parts.hostname)
     if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
         raise ValueError("Scraping private, loopback, or reserved hosts is not allowed.")
+    return addresses
+
+
+def _pinned_request(url: str, resolver=_resolve_public_addresses) -> tuple[str, dict[str, str], dict[str, str]]:
+    parts = urlsplit(url)
+    addresses = _validate_public_url(url, resolver)
+    address = addresses[0]
+    address_literal = f"[{address}]" if ipaddress.ip_address(address).version == 6 else address
+    port = parts.port
+    authority = parts.hostname or ""
+    if port is not None:
+        address_literal = f"{address_literal}:{port}"
+        authority = f"{authority}:{port}"
+    pinned_url = urlunsplit((parts.scheme, address_literal, parts.path, parts.query, parts.fragment))
+    return (
+        pinned_url,
+        {"Host": authority, "Connection": "close"},
+        {"sni_hostname": parts.hostname or ""},
+    )
 
 
 def _plain_text(value: Any) -> str:
@@ -123,8 +144,10 @@ def _job_nodes(value: Any) -> list[dict[str, Any]]:
         return [node for item in value for node in _job_nodes(item)]
     if not isinstance(value, dict):
         return []
-    nodes = [value] if value.get("@type") == "JobPosting" else []
-    for key in ("@graph", "itemListElement"):
+    raw_types = value.get("@type", [])
+    types = raw_types if isinstance(raw_types, list) else [raw_types]
+    nodes = [value] if "JobPosting" in types else []
+    for key in ("@graph", "itemListElement", "item"):
         nodes.extend(_job_nodes(value.get(key)))
     return nodes
 
@@ -162,8 +185,14 @@ class PublicJobPageScraper:
     def fetch(self, url: str) -> list[JobPosting]:
         current_url = url
         for _ in range(_MAX_REDIRECTS + 1):
-            _validate_public_url(current_url, self.resolver)
-            with self.client.stream("GET", current_url, follow_redirects=False) as response:
+            pinned_url, headers, extensions = _pinned_request(current_url, self.resolver)
+            with self.client.stream(
+                "GET",
+                pinned_url,
+                headers=headers,
+                extensions=extensions,
+                follow_redirects=False,
+            ) as response:
                 if response.is_redirect:
                     location = response.headers.get("location")
                     if not location:
@@ -184,7 +213,7 @@ class PublicJobPageScraper:
                     if len(body) > _MAX_PAGE_BYTES:
                         raise ValueError("Job page exceeds the 2 MB scraping limit.")
                 html = body.decode(response.encoding or "utf-8", errors="replace")
-                return self._parse(html, str(response.url))
+                return self._parse(html, current_url)
         raise ValueError("Job page exceeded the redirect limit.")
 
     def _parse(self, html: str, page_url: str) -> list[JobPosting]:
@@ -340,8 +369,14 @@ def _public_status(
 ) -> int:
     current_url = url
     for _ in range(_MAX_REDIRECTS + 1):
-        _validate_public_url(current_url, resolver)
-        with client.stream(method, current_url, follow_redirects=False) as response:
+        pinned_url, headers, extensions = _pinned_request(current_url, resolver)
+        with client.stream(
+            method,
+            pinned_url,
+            headers=headers,
+            extensions=extensions,
+            follow_redirects=False,
+        ) as response:
             if response.is_redirect:
                 location = response.headers.get("location")
                 if not location:

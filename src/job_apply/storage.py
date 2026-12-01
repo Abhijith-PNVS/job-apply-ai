@@ -21,7 +21,7 @@ class ApplicationStatus(StrEnum):
 
 
 class ApprovalRecord(BaseModel):
-    draft_hash: str
+    resume_hash: str
     approved: bool
     approved_at: datetime
 
@@ -30,7 +30,7 @@ class PreparedApplication(BaseModel):
     id: str
     operation_id: str
     job_key: str
-    draft_hash: str
+    resume_hash: str
     artifact_path: str
     status: ApplicationStatus
     prepared_at: datetime
@@ -55,7 +55,7 @@ class SQLiteApplicationStore:
                 id TEXT PRIMARY KEY,
                 operation_id TEXT NOT NULL UNIQUE,
                 job_key TEXT NOT NULL,
-                draft_hash TEXT NOT NULL,
+                resume_hash TEXT NOT NULL,
                 artifact_path TEXT NOT NULL,
                 status TEXT NOT NULL,
                 prepared_at TEXT NOT NULL,
@@ -64,7 +64,7 @@ class SQLiteApplicationStore:
             CREATE TABLE IF NOT EXISTS artifacts (
                 operation_id TEXT PRIMARY KEY,
                 application_id TEXT NOT NULL,
-                draft_hash TEXT NOT NULL,
+                resume_hash TEXT NOT NULL,
                 path TEXT NOT NULL UNIQUE,
                 content_hash TEXT NOT NULL,
                 FOREIGN KEY(application_id) REFERENCES applications(id)
@@ -79,14 +79,22 @@ class SQLiteApplicationStore:
             );
             """
         )
-        self._connection.commit()
+        # Older databases used a different name for the resume approval hash.
+        with self._connection:
+            for table in ("applications", "artifacts"):
+                columns = [row["name"] for row in self._connection.execute(f"PRAGMA table_info({table})")]
+                if "resume_hash" not in columns:
+                    candidates = [name for name in columns if name.endswith("_hash") and name != "content_hash"]
+                    if len(candidates) != 1 or not candidates[0].isidentifier():
+                        raise ValueError(f"Unrecognized approval hash schema in {table}")
+                    self._connection.execute(f'ALTER TABLE {table} RENAME COLUMN "{candidates[0]}" TO resume_hash')
 
     def prepare_application(
         self,
         *,
         operation_id: str,
         job_key: str,
-        draft_hash: str,
+        resume_hash: str,
         artifact_path: Path,
     ) -> PreparedApplication:
         existing = self._connection.execute(
@@ -95,8 +103,8 @@ class SQLiteApplicationStore:
         resolved_path = str(artifact_path.resolve())
         if existing:
             record = self._row_to_application(existing)
-            expected = (job_key, draft_hash, resolved_path)
-            actual = (record.job_key, record.draft_hash, record.artifact_path)
+            expected = (job_key, resume_hash, resolved_path)
+            actual = (record.job_key, record.resume_hash, record.artifact_path)
             if actual != expected:
                 raise ValueError("Operation ID was reused with different application data.")
             return record
@@ -106,14 +114,14 @@ class SQLiteApplicationStore:
         self._connection.execute(
             """
             INSERT INTO applications
-                (id, operation_id, job_key, draft_hash, artifact_path, status, prepared_at)
+                (id, operation_id, job_key, resume_hash, artifact_path, status, prepared_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 application_id,
                 operation_id,
                 job_key,
-                draft_hash,
+                resume_hash,
                 resolved_path,
                 ApplicationStatus.PREPARED.value,
                 prepared_at.isoformat(),
@@ -127,18 +135,18 @@ class SQLiteApplicationStore:
         *,
         operation_id: str,
         application_id: str,
-        draft_hash: str,
+        resume_hash: str,
         path: Path,
         content_hash: str,
     ) -> None:
         existing = self._connection.execute(
             "SELECT * FROM artifacts WHERE operation_id = ?", (operation_id,)
         ).fetchone()
-        payload = (application_id, draft_hash, str(path.resolve()), content_hash)
+        payload = (application_id, resume_hash, str(path.resolve()), content_hash)
         if existing:
             actual = (
                 existing["application_id"],
-                existing["draft_hash"],
+                existing["resume_hash"],
                 existing["path"],
                 existing["content_hash"],
             )
@@ -148,7 +156,7 @@ class SQLiteApplicationStore:
         self._connection.execute(
             """
             INSERT INTO artifacts
-                (operation_id, application_id, draft_hash, path, content_hash)
+                (operation_id, application_id, resume_hash, path, content_hash)
             VALUES (?, ?, ?, ?, ?)
             """,
             (operation_id, *payload),
@@ -252,7 +260,7 @@ class SQLiteApplicationStore:
             id=row["id"],
             operation_id=row["operation_id"],
             job_key=row["job_key"],
-            draft_hash=row["draft_hash"],
+            resume_hash=row["resume_hash"],
             artifact_path=row["artifact_path"],
             status=ApplicationStatus(row["status"]),
             prepared_at=datetime.fromisoformat(row["prepared_at"]),
@@ -271,29 +279,29 @@ def export_approved_markdown(
     artifact_operation_id: str,
     job_key: str,
     content: str,
-    draft_hash: str,
+    resume_hash: str,
     approval: ApprovalRecord,
     store: SQLiteApplicationStore,
 ) -> PreparedApplication:
     """Write one approved artifact and prepare one replay-safe application record."""
 
     content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    if content_hash != draft_hash:
-        raise ValueError("Draft hash does not match the content being exported.")
-    if not approval.approved or approval.draft_hash != draft_hash:
-        raise ValueError("Approval is not valid for this draft.")
+    if content_hash != resume_hash:
+        raise ValueError("Resume hash does not match the content being exported.")
+    if not approval.approved or approval.resume_hash != resume_hash:
+        raise ValueError("Approval is not valid for this resume.")
 
     root = output_directory.resolve()
     root.mkdir(parents=True, exist_ok=True)
     safe_job = re_sub_non_filename(job_key)
-    target = (root / f"{safe_job}-{draft_hash[:12]}.md").resolve()
+    target = (root / f"{safe_job}-{resume_hash[:12]}.md").resolve()
     if root not in target.parents:
         raise ValueError("Export target escaped the configured output directory.")
 
     application = store.prepare_application(
         operation_id=application_operation_id,
         job_key=job_key,
-        draft_hash=draft_hash,
+        resume_hash=resume_hash,
         artifact_path=target,
     )
     if target.exists():
@@ -307,7 +315,7 @@ def export_approved_markdown(
     store.record_artifact(
         operation_id=artifact_operation_id,
         application_id=application.id,
-        draft_hash=draft_hash,
+        resume_hash=resume_hash,
         path=target,
         content_hash=content_hash,
     )
