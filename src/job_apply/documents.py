@@ -180,11 +180,14 @@ def export_markdown_pdf(markdown: str, output_path: Path) -> Path:
     story = []
     seen_name = False
     seen_contact = False
+    in_header = False
     for kind, text in _markdown_blocks(markdown):
         if kind == "heading1":
             story.append(Paragraph(escape(text.upper()), styles["name"]))
             seen_name = True
+            in_header = True
         elif kind == "heading2":
+            in_header = False
             story.append(Paragraph(escape(text.upper()), styles["section"]))
             if CLASSIC_ATS.section_rule:
                 story.append(HRFlowable(width="100%", thickness=0.7, color=colors.black, spaceAfter=2))
@@ -204,7 +207,7 @@ def export_markdown_pdf(markdown: str, output_path: Path) -> Path:
             ))
         elif kind == "blank":
             continue
-        elif seen_name and not seen_contact:
+        elif in_header and seen_name and not seen_contact:
             story.append(Paragraph(escape(text), styles["contact"]))
             seen_contact = True
         else:

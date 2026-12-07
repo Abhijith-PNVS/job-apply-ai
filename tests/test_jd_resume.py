@@ -32,7 +32,7 @@ def test_default_resume_uses_optional_role_references_and_bounds_bullets(monkeyp
                         assert 'Migration leadership' in messages[-2].content
                         assert messages[-1].content == source
                         return ResumeAnchors(name='Test Candidate', contacts=['a@example.test'],
-                            employment=[Employment(workplace='Company A', period='2020 - Present', location='Remote', reference_bullets=[dict(quote='built legacy widgets', requirement='Unrelated topic'), dict(quote='not a source quote', requirement='Python'), dict(quote='Built Python migration checks.', requirement='Python'), dict(quote='Old Title', requirement='Migration leadership')])],
+                            employment=[Employment(workplace='Company A', period='2020 - Present', location='Remote', title='Old Title', reference_bullets=[dict(quote='built legacy widgets', requirement='Unrelated topic'), dict(quote='not a source quote', requirement='Python'), dict(quote='Built Python migration checks.', requirement='Python'), dict(quote='Old Title', requirement='Migration leadership')])],
                             education=['Example University, BS'])
                     if schema is StoryCritique:
                         assert not calls and job in messages[-1].content
@@ -82,7 +82,7 @@ def test_default_resume_uses_optional_role_references_and_bounds_bullets(monkeyp
     assert calls == list(counts)
     assert result.resume_markdown.count('- Automated migration check') == counts[-1]
     assert all(field in result.resume_markdown for field in ('Test Candidate', 'a@example.test',
-        'Example University, BS', 'Company A | 2020 - Present', 'Platform Lead | Remote', 'Languages: Python'))
+        'Example University, BS', 'Company A | 2020 - Present', 'Old Title | Remote', 'Languages: Python'))
     assert 'legacy widgets' not in result.resume_markdown
     assert result.resume_markdown.startswith('# Test Candidate\na@example.test\n## PROFESSIONAL SUMMARY\n')
     assert preparations == ['job', 'anchors', 'critic']
@@ -115,7 +115,9 @@ def test_core_aliases_do_not_substitute_other_technologies_or_prose():
     assert not CoreTechnology(name='C#', aliases=['C++']).appears_in('Built C++ services')
     assert not CoreTechnology(name='JavaScript', aliases=['TypeScript']).appears_in('Built TypeScript services')
     assert not CoreTechnology(name='Go', aliases=[]).appears_in('Helped the team go to market')
+    assert not CoreTechnology(name='Go', aliases=[]).appears_in('Built go-to-market dashboards.')
     assert CoreTechnology(name='Go', aliases=['Golang']).appears_in('Built services with Go')
+    assert CoreTechnology(name='Go', aliases=[]).appears_in('Shipped Go services that reduced latency.')
     assert CoreTechnology(name='C#', aliases=['C Sharp']).appears_in('Built services with C Sharp')
 
 
@@ -132,7 +134,7 @@ def test_role_source_spans_exclude_education_and_ambiguous_headers():
     from job_apply.jd_resume import _role_source_texts
 
     anchors = ResumeAnchors(name='Candidate', contacts=[], education=['University, BS'], employment=[
-        Employment(workplace='Company A', period='2020 - 2022', location='', reference_bullets=[])])
+        Employment(workplace='Company A', period='2020 - 2022', location='', title='', reference_bullets=[])])
     source = ('Candidate\nCompany A | 2020 - 2022\nBuilt Java services.\n'
               'EDUCATION\nUniversity, BS\nBuilt a C# endpoint for coursework.')
     role_span, = _role_source_texts(source, anchors)
@@ -140,6 +142,127 @@ def test_role_source_spans_exclude_education_and_ambiguous_headers():
     assert 'C# endpoint' not in role_span
     duplicate = source + '\nCompany A | 2020 - 2022\nOther work.'
     assert _role_source_texts(duplicate, anchors) == ['']
+
+
+def test_ambiguous_later_employer_still_ends_previous_role_span():
+    from job_apply.jd_resume import _role_source_texts
+
+    anchors = ResumeAnchors(name='Candidate', contacts=[], education=[], employment=[
+        Employment(workplace='Company A', period='2020 - 2022', location='', title='', reference_bullets=[]),
+        Employment(workplace='Company B', period='2018 - 2020', location='', title='', reference_bullets=[])])
+    source = ('Company A | 2020 - 2022\nBuilt Java services.\n'
+              'Company B | 2018 - 2020\nBuilt C# services.\n'
+              'Company B | 2018 - 2020\nBuilt Python services.')
+    spans = _role_source_texts(source, anchors)
+    assert spans[0] == 'Company A | 2020 - 2022 Built Java services.'
+    assert spans[1] == ''
+
+
+def test_source_inventory_rejects_omitted_immutable_details():
+    from job_apply.jd_resume import _validate_anchor_inventory
+
+    source = ('# Candidate\n'
+              'candidate@example.test | +1 (555) 123-4567 | Example City, ST\n'
+              '## PROFESSIONAL EXPERIENCE\n'
+              '### Company A | 2022 - Present\n'
+              '*Software Engineer | Remote*\n'
+              '- Built Java services.\n'
+              '### Company B | 2019 - 2022\n'
+              '*Developer | Seattle*\n'
+              '- Built Python services.\n'
+              '## EDUCATION\n'
+              'Example University, BS\n'
+              'Second College, MS')
+    roles = [Employment(workplace='Company A', period='2022 - Present', location='Remote',
+                        title='Software Engineer', reference_bullets=[]),
+             Employment(workplace='Company B', period='2019 - 2022', location='Seattle',
+                        title='Developer', reference_bullets=[])]
+
+    def anchors(*, contacts=None, employment=None, education=None):
+        return ResumeAnchors(name='Candidate',
+                             contacts=contacts if contacts is not None else
+                             ['candidate@example.test', '+1 (555) 123-4567', 'Example City, ST'],
+                             employment=employment if employment is not None else roles,
+                             education=education if education is not None else
+                             ['Example University, BS', 'Second College, MS'])
+
+    _validate_anchor_inventory(source, anchors())
+    with pytest.raises(ValueError, match='employment inventory'):
+        _validate_anchor_inventory(source, anchors(employment=roles[:1]))
+    with pytest.raises(ValueError, match='contact inventory'):
+        _validate_anchor_inventory(source, anchors(contacts=['candidate@example.test', 'Example City, ST']))
+    with pytest.raises(ValueError, match='contact inventory'):
+        _validate_anchor_inventory(source, anchors(contacts=['candidate@example.test', '+1 (555) 123-4567']))
+    with pytest.raises(ValueError, match='education inventory'):
+        _validate_anchor_inventory(source, anchors(education=['Example University, BS']))
+    with pytest.raises(ValueError, match='job title inventory'):
+        _validate_anchor_inventory(source, anchors(employment=[roles[0].model_copy(update={'title': ''}), roles[1]]))
+
+
+def test_plain_source_title_is_an_immutable_anchor():
+    from job_apply.jd_resume import _validate_anchor_inventory
+
+    source = 'Candidate\nCompany A | 2022 - Present\nSoftware Engineer\nBuilt Java services.'
+    role = Employment(workplace='Company A', period='2022 - Present', location='',
+                      title='Software Engineer', reference_bullets=[])
+    _validate_anchor_inventory(source, ResumeAnchors(name='Candidate', contacts=[],
+                                                     employment=[role], education=[]))
+    with pytest.raises(ValueError, match='job title inventory'):
+        _validate_anchor_inventory(source, ResumeAnchors(name='Candidate', contacts=[],
+                                                         employment=[role.model_copy(update={'title': ''})], education=[]))
+
+
+def test_source_inventory_ignores_prose_date_range_outside_role_header():
+    from job_apply.jd_resume import _validate_anchor_inventory
+
+    source = ('# Candidate\n## PROFESSIONAL SUMMARY\n'
+              'Migrated from a 2018 - 2020 baseline.\n'
+              '## PROFESSIONAL EXPERIENCE\n### Company A | 2022 - Present\n'
+              '*Engineer | Remote*\n- Built services.\n')
+    anchors = ResumeAnchors(name='Candidate', contacts=[], education=[], employment=[
+        Employment(workplace='Company A', period='2022 - Present', location='Remote',
+                   title='Engineer', reference_bullets=[]),
+    ])
+    _validate_anchor_inventory(source, anchors)
+
+
+def test_source_inventory_detects_omitted_stacked_employment_role():
+    from job_apply.jd_resume import _validate_anchor_inventory
+
+    source = ('Candidate\n## EXPERIENCE\nAcme\nSenior Engineer\n'
+              'Jan 2022 - Dec 2024\n- Built services.\n')
+    with pytest.raises(ValueError, match='employment inventory'):
+        _validate_anchor_inventory(
+            source, ResumeAnchors(name='Candidate', contacts=[], education=[], employment=[])
+        )
+
+
+def test_omitted_employer_stops_graph_before_writing():
+    from langchain_core.messages import HumanMessage
+    from job_apply.jd_resume import build_jd_resume_graph
+
+    class FakeModel:
+        def with_structured_output(self, schema, **kwargs):
+            class Runner:
+                async def ainvoke(self, messages):
+                    if schema is JobPlan:
+                        return JobPlan(target_role='Engineer', core_technologies=[],
+                                       requirements=[dict(requirement='Java', priority='required')],
+                                       story=RoleStory(role_mission='Build services',
+                                                       defining_requirements=['Java'], acceptance_test='Deliver'))
+                    if schema is ResumeAnchors:
+                        return ResumeAnchors(name='Candidate', contacts=['candidate@example.test'],
+                                             employment=[Employment(workplace='Company A', period='2022 - Present',
+                                                                    location='', title='Engineer', reference_bullets=[])],
+                                             education=['Example University, BS'])
+                    raise AssertionError('Writer must not see a shortened source inventory.')
+            return Runner()
+
+    source = ('Candidate\ncandidate@example.test\nCompany A | 2022 - Present\nEngineer\n'
+              'Company B | 2019 - 2022\nDeveloper\nExample University, BS')
+    request = HumanMessage(content=f'RESUME:\n{source}\nJOB DESCRIPTION:\nBuild Java services.')
+    with pytest.raises(ValueError, match='employment inventory'):
+        asyncio.run(build_jd_resume_graph(FakeModel()).ainvoke({'messages': [request]}))
 
 
 @pytest.mark.parametrize('add_after_review', [False, True])
@@ -158,7 +281,7 @@ def test_new_technology_and_points_are_not_evidence_gated(monkeypatch, add_after
                             story=RoleStory(role_mission='Deliver APIs', defining_requirements=[requirement], acceptance_test='Deliver'))
                     if schema is ResumeAnchors:
                         return ResumeAnchors(name='Candidate', contacts=[], education=['University, BS'],
-                            employment=[Employment(workplace='Company A', period='2022', location='', reference_bullets=[])])
+                            employment=[Employment(workplace='Company A', period='2022', location='', title='', reference_bullets=[])])
                     if schema is StoryCritique:
                         return StoryCritique(writing_brief=RoleStory(role_mission='Deliver APIs',
                             defining_requirements=[requirement], acceptance_test='Deliver'), pitfalls=[])
@@ -196,7 +319,7 @@ def test_missing_job_technology_rewrites_to_limit_without_confirmation(monkeypat
                             story=RoleStory(role_mission='Build services', defining_requirements=[], acceptance_test='Build'))
                     if schema is ResumeAnchors:
                         return ResumeAnchors(name='Candidate', contacts=[], education=[], employment=[
-                            Employment(workplace='Company A', period='2022', location='', reference_bullets=[])])
+                            Employment(workplace='Company A', period='2022', location='', title='', reference_bullets=[])])
                     if schema is StoryCritique:
                         return StoryCritique(writing_brief=RoleStory(role_mission='Build services',
                             defining_requirements=[], acceptance_test='Build'), pitfalls=[])
@@ -238,8 +361,8 @@ def test_target_role_and_ordered_employment_reach_all_stages_on_revision(monkeyp
                             story=RoleStory(role_mission='Build platforms', defining_requirements=[], acceptance_test='Deliver'))
                     if schema is ResumeAnchors:
                         return ResumeAnchors(name='Candidate', contacts=[], education=['University, BS'], employment=[
-                            Employment(workplace='Company A', period='2022 - Present', location='Remote', reference_bullets=[]),
-                            Employment(workplace='Company B', period='2019 - 2022', location='Seattle', reference_bullets=[])])
+                            Employment(workplace='Company A', period='2022 - Present', location='Remote', title='', reference_bullets=[]),
+                            Employment(workplace='Company B', period='2019 - 2022', location='Seattle', title='', reference_bullets=[])])
                     assert target in messages[1].content
                     if schema is StoryCritique:
                         return StoryCritique(writing_brief=RoleStory(role_mission='Build platforms',
@@ -247,8 +370,8 @@ def test_target_role_and_ordered_employment_reach_all_stages_on_revision(monkeyp
                     if schema is ProposedContent:
                         context = messages[1].content.split('ORDERED EMPLOYMENT CONTEXT: ')[1].split('\n')[0]
                         assert json.loads(context) == [
-                            {'workplace': 'Company A', 'period': '2022 - Present', 'location': 'Remote'},
-                            {'workplace': 'Company B', 'period': '2019 - 2022', 'location': 'Seattle'}]
+                            {'workplace': 'Company A', 'period': '2022 - Present', 'location': 'Remote', 'historical_title': ''},
+                            {'workplace': 'Company B', 'period': '2019 - 2022', 'location': 'Seattle', 'historical_title': ''}]
                         assert 'OPTIONAL ROLE REFERENCES: [[], []]' in messages[1].content
                         if writer_calls:
                             assert 'PREVIOUS RESUME:' in messages[-1].content

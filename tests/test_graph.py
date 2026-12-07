@@ -3,7 +3,7 @@ from __future__ import annotations
 from langgraph.types import Command
 
 from job_apply.agents import DeterministicResumeWriter, DeterministicTechReviewer
-from job_apply.graph import build_workflow, initial_state
+from job_apply.graph import _reviewable_resume, build_workflow, initial_state
 
 
 def _config(thread_id: str) -> dict[str, dict[str, str]]:
@@ -147,3 +147,13 @@ def test_missing_source_evidence_does_not_interrupt_before_writing() -> None:
     assert review_pause["__interrupt__"][0].value["kind"] == "human_review"
     assert writer.call_count == 1
     assert reviewer.call_count == 1
+
+
+def test_legacy_paused_draft_requires_explicit_restart() -> None:
+    try:
+        _reviewable_resume({"draft": "old resume", "draft_hash": "old hash"})
+    except ValueError as error:
+        assert "older checkpoint" in str(error)
+        assert "restart" in str(error)
+    else:
+        raise AssertionError("Legacy approval state must not raise a KeyError or be auto-approved.")

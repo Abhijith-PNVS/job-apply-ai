@@ -20,6 +20,7 @@ from job_apply.models import (
     ResumeVerificationResult,
     EvidenceState,
     JDAnalysis,
+    JDRequirementLabel,
     RequirementCategory,
     RequirementLabel,
     RequirementPriority,
@@ -28,6 +29,7 @@ from job_apply.models import (
     RoleTrack,
     SourceCitation,
     VerificationCode,
+    exact_tool_mentioned,
 )
 
 
@@ -445,38 +447,72 @@ def _review_routing_status(
     )
 
 
-def _normalized_exact_term(value: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9+#.]+", value.casefold()))
+_TOOL_CONTEXT_WORDS = {
+    "a", "an", "and", "ability", "demonstrate", "developing", "development",
+    "experience", "expertise", "familiarity", "framework", "in", "knowledge",
+    "of", "or", "preferred", "production", "proficiency", "required", "skills",
+    "strong", "the", "to", "tool", "using", "with", "working",
+}
 
 
-def _exact_tool_named_in_evidence(
-    analyzed: object, linked: RequirementLabel
-) -> bool:
-    candidates = {
-        _normalized_exact_term(linked.text),
-        _normalized_exact_term(analyzed.citation.quote),
-    }
-    candidates.discard("")
-    evidence = [
-        _normalized_exact_term(citation.quote)
-        for citation in linked.citations
-        if citation.source != "job_description"
+def _tool_name_tokens(value: str) -> list[str]:
+    return [
+        token
+        for match in re.finditer(r"\.?\w[\w.+#/-]*", value)
+        if (token := match.group().rstrip(".,;:"))
+        and token.casefold() not in _TOOL_CONTEXT_WORDS
     ]
-    return any(
-        re.search(rf"(?<![a-z0-9+#.]){re.escape(candidate)}(?![a-z0-9+#.])", quote)
-        for candidate in candidates
-        for quote in evidence
+
+
+def _canonical_exact_tool_label(analyzed: JDRequirementLabel) -> str:
+    """Extract one shared, explicit tool name from the JD label and its citation."""
+
+    label, jd_quote = analyzed.text, analyzed.citation.quote
+    label_tokens = _tool_name_tokens(label)
+    quote_tokens = _tool_name_tokens(jd_quote)
+    for size in range(min(len(label_tokens), len(quote_tokens)), 0, -1):
+        candidates = {
+            candidate
+            for start in range(len(quote_tokens) - size + 1)
+            if (
+                candidate := " ".join(quote_tokens[start : start + size])
+            )
+            if any(
+                [token.casefold() for token in label_tokens[offset : offset + size]]
+                == [token.casefold() for token in quote_tokens[start : start + size]]
+                for offset in range(len(label_tokens) - size + 1)
+            )
+            and exact_tool_mentioned(candidate, label)
+            and exact_tool_mentioned(candidate, jd_quote)
+        }
+        if len(candidates) == 1:
+            return candidates.pop()
+        if candidates:
+            raise ValueError("exact tool label must identify one canonical name")
+    raise ValueError("exact tool label has no canonical name in its JD citation")
+
+
+def _excerpt_in_source(quote: str, source: str) -> bool:
+    """Allow formatting whitespace/case changes, but not invented evidence text."""
+
+    excerpt = " ".join(quote.split()).casefold()
+    return bool(excerpt) and exact_tool_mentioned(
+        excerpt, " ".join(source.split()).casefold()
     )
 
 
 def _requirement_contract(
-    analysis: JDAnalysis, link_result: EvidenceLinkResult
+    analysis: JDAnalysis, link_result: EvidenceLinkResult, source_resume: str
 ) -> RequirementTailoringContract:
-    expected = {item.id for item in analysis.requirements}
+    analyzer_ids = [item.id for item in analysis.requirements]
+    if len(analyzer_ids) != len(set(analyzer_ids)):
+        raise ValueError("JD analyzer must return unique requirement IDs")
+    expected = set(analyzer_ids)
     actual = {item.id for item in link_result.requirements}
     if len(actual) != len(link_result.requirements) or actual != expected:
         raise ValueError("evidence linker must return every JD label exactly once")
     analyzed_by_id = {item.id: item for item in analysis.requirements}
+    requirements: list[RequirementLabel] = []
     for linked in link_result.requirements:
         analyzed = analyzed_by_id[linked.id]
         if (
@@ -487,13 +523,29 @@ def _requirement_contract(
             or analyzed.citation not in linked.citations
         ):
             raise ValueError("evidence linker changed a JD label")
+        for citation in linked.citations:
+            if citation.source == "resume" and not _excerpt_in_source(
+                citation.quote, source_resume
+            ):
+                raise ValueError("resume citation is not present in source resume")
+            if citation.source == "candidate_clarification":
+                raise ValueError("candidate clarification is not supplied by this workflow")
+        normalized = (
+            linked.model_copy(update={"text": _canonical_exact_tool_label(analyzed)})
+            if linked.category is RequirementCategory.EXACT_TOOL_FRAMEWORK
+            else linked
+        )
         if (
-            linked.category is RequirementCategory.EXACT_TOOL_FRAMEWORK
-            and linked.evidence_state is EvidenceState.EXACT
-            and not _exact_tool_named_in_evidence(analyzed, linked)
+            normalized.category is RequirementCategory.EXACT_TOOL_FRAMEWORK
+            and normalized.evidence_state is EvidenceState.EXACT
+            and not any(
+                exact_tool_mentioned(normalized.text, citation.quote)
+                for citation in normalized.citations
+                if citation.source == "resume"
+            )
         ):
             raise ValueError("exact named tools require exact source evidence")
-    requirements = link_result.requirements
+        requirements.append(normalized)
     return RequirementTailoringContract(
         target_role=analysis.target_role,
         role_identity=analysis.role_identity,
@@ -538,7 +590,7 @@ def build_hosted_graph(model: ChatOpenAI):
             [SystemMessage(content=_EVIDENCE_LINKER_PROMPT), HumanMessage(content=prompt)]
         )
         contract = _requirement_contract(
-            analysis, EvidenceLinkResult.model_validate(result)
+            analysis, EvidenceLinkResult.model_validate(result), state["source_resume"]
         )
         return {"requirement_contract": contract.model_dump(mode="json")}
 
@@ -598,7 +650,7 @@ def build_hosted_graph(model: ChatOpenAI):
         )
         return {
             "resume": _message_text(result),
-            "revision_count": state.get("revision_count", 0) + (1 if state.get("resume") else 0),
+            "revision_count": state.get("revision_count", 0) + (1 if "resume" in state else 0),
         }
 
     async def verifier(state: HostedState) -> dict[str, object]:

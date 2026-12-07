@@ -485,7 +485,7 @@ def _dashboard_html() -> str:
       const preferFinal = button.dataset.preference === 'final';
       const record = {prompt: job, chosen: preferFinal ? final : previous, rejected: preferFinal ? previous : final};
       const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([JSON.stringify(record) + '\\n'], {type: 'application/jsonl'}));
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(record) + '\n'], {type: 'application/jsonl'}));
       link.download = 'private-resume-preference.jsonl';
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 0);

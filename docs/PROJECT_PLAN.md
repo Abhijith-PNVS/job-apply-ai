@@ -245,16 +245,16 @@ These are application routing decisions, not additional reasoning agents.
 - Export creates a `prepared` application only. The application becomes `submitted` through a separate explicit confirmation containing submission time. Conversion metrics count unique `submitted` applications, never exports.
 - Non-idempotent external submission remains a separate approval-gated node in a later milestone.
 
-## 7A. Requirement-first tailoring pipeline
+## 7A. Optional evidence-based tailoring pipeline
 
-The implemented Foundry-hosted path runs as one no-question generation request:
+The optional `build_hosted_graph` path runs as one no-question generation request:
 
 ```text
 JD-only analysis → evidence linking → deterministic placement planning
 → matching → writing → deterministic verification → independent review → routing
 ```
 
-The dashboard's **Generate tailored resume** action runs the full sequence. It does not ask clarification questions during the run; missing candidate support remains visible as a gap. The returned resume is never authorization to export, fill, or submit.
+The dashboard's **Generate tailored resume** action and the Foundry Responses `create_graph` entry point instead run the JD-led workflow described in Section 7B. This section documents the separate evidence-based graph, not the dashboard default. Neither path asks clarification questions during generation. A returned resume never authorizes export, fill, or submission.
 
 ### 7A.1 JD-only hierarchy and role identity
 
@@ -300,7 +300,7 @@ Before model review, the deterministic verifier checks:
 - gap-only labels are not claimed and named tools have exact backed placements;
 - required ATS headings and experience-block structure;
 - immutable name, contact, employers, historical titles, employment dates, and education;
-- every source role remains exactly once, employer roles stay contiguous, and experience remains reverse chronological.
+- every source role remains exactly once as an intact employer/title/period record, and experience remains reverse chronological (including genuine returns to a former employer).
 
 The writer may select, combine, reword, and reorder supported accomplishments within a role, but cannot move evidence across roles or rewrite identity and chronology.
 
@@ -313,6 +313,10 @@ The local dashboard shows target role identity, weighted coverage overall/by pri
 ### 7A.5 Execution boundary
 
 The hosted LangGraph performs reasoning only and returns `requires_local_approval=true` and `automatic_submission_permitted=false`. Resume export, browser fill, and application submission are local actions behind their own approval boundaries. The existing browser adapter fills only an exact approved plan and has no submit method; local export verifies approval against the current resume hash. Candidate identity and chronology stay immutable throughout hosted generation.
+
+## 7B. Dashboard JD-led generation path
+
+The dashboard default and Foundry Responses entry point call `build_jd_resume_graph`: analyze the JD and source anchors, critique the hiring story, draft a resume, review it, and run bounded revisions. This is separate from the evidence-based `build_hosted_graph` above. The JD-led Writer may add or change technical points and accomplishments; its review is a sanity check, not a source-excerpt permission gate for writing. Source name, contact details, education, employer identities, historical job titles when present, and employment periods remain anchored. Export, browser fill, and submission remain local actions with their existing approval boundaries.
 
 ## 8. Reusable agents
 

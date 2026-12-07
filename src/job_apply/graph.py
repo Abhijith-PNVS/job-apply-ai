@@ -22,6 +22,16 @@ from job_apply.models import (
 )
 
 
+def _reviewable_resume(state: WorkflowState) -> tuple[dict[str, object], str]:
+    resume = state.get("resume")
+    resume_hash = state.get("resume_hash")
+    if resume is None or not resume_hash:
+        if "draft" in state or "draft_hash" in state:
+            raise ValueError("This paused run uses an older checkpoint; restart resume generation.")
+        raise ValueError("No generated resume is available for human review.")
+    return resume, resume_hash
+
+
 def build_workflow(
     writer: ResumeWriter,
     reviewer: TechReviewer,
@@ -116,6 +126,7 @@ def build_workflow(
         return "generate_resume"
 
     def human_review(state: WorkflowState) -> dict[str, object]:
+        resume, resume_hash = _reviewable_resume(state)
         review = ReviewResult.model_validate(state["review"])
         decision = interrupt(
             {
@@ -124,12 +135,12 @@ def build_workflow(
                 "revision_number": state["revision_number"],
                 "revision_limit": state["revision_limit"],
                 "review": review.model_dump(mode="json"),
-                "resume": state["resume"],
-                "resume_hash": state["resume_hash"],
+                "resume": resume,
+                "resume_hash": resume_hash,
             },
             response_schema=HumanDecision,
         )
-        if decision.resume_hash != state["resume_hash"]:
+        if decision.resume_hash != resume_hash:
             raise ValueError("Human decision does not match the current resume.")
         if decision.action == "approve":
             return {

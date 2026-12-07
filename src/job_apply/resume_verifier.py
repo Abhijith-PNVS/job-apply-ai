@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from job_apply.models import (
@@ -14,6 +15,7 @@ from job_apply.models import (
     RequirementCategory,
     RequirementPriority,
     VerificationCode,
+    exact_tool_mentioned,
 )
 
 _TEMPLATE_HEADINGS = (
@@ -87,9 +89,7 @@ def _label_present(label: str, content: str) -> bool:
 
 def _placement_named(placement: CoveragePlacement, content: str) -> bool:
     if placement.category is RequirementCategory.EXACT_TOOL_FRAMEWORK:
-        return re.search(
-            rf"(?<![\w+#]){re.escape(placement.label)}(?![\w+#])", content, re.I
-        ) is not None
+        return exact_tool_mentioned(placement.label, content)
     return _label_present(placement.label, content)
 
 
@@ -137,6 +137,27 @@ def _parse_experience(section: MarkdownSection | None) -> list[ExperienceBlock]:
     return blocks
 
 
+def _source_experience(source: str) -> list[ExperienceBlock]:
+    sections = _parse_sections(source)[1]
+    for heading in ("PROFESSIONAL EXPERIENCE", "EXPERIENCE", "WORK EXPERIENCE", "EMPLOYMENT HISTORY"):
+        if heading in sections:
+            return _parse_experience(sections[heading])
+    return []
+
+
+def _role_record(block: ExperienceBlock) -> tuple[str, str, str]:
+    return (
+        normalize_text(block.employer),
+        normalize_text(block.title),
+        normalize_text(block.dates),
+    )
+
+
+def _contact_key(value: str) -> str:
+    # Unlike normalize_text, this retains punctuation in email addresses and URLs.
+    return " ".join(value.casefold().split())
+
+
 def _split_period(period: str) -> tuple[str, str] | None:
     parts = re.split(r"\s+(?:-|–|—|to)\s+", period.strip(), maxsplit=1, flags=re.I)
     if len(parts) != 2 or not all(_DATE_RE.fullmatch(part.strip()) for part in parts):
@@ -161,9 +182,8 @@ def _date_key(value: str) -> tuple[int, int]:
 
 
 def _identity_values(source: str) -> dict[str, list[str]]:
-    source_headings, source_sections = _parse_sections(source)
-    del source_headings
-    source_experience = _parse_experience(source_sections.get("PROFESSIONAL EXPERIENCE"))
+    source_sections = _parse_sections(source)[1]
+    source_experience = _source_experience(source)
     values: dict[str, list[str]] = {
         "name": [],
         "contact": [],
@@ -175,7 +195,7 @@ def _identity_values(source: str) -> dict[str, list[str]]:
     name_match = re.search(r"(?m)^#\s+(.+?)\s*$", source)
     if name_match:
         values["name"] = [name_match.group(1).strip()]
-        remainder = source[name_match.end():]
+        remainder = source[name_match.end():].split("##", 1)[0]
         contact_match = re.search(r"(?m)^([^#\n][^\n]*\|[^\n]*)$", remainder)
         if contact_match:
             values["contact"] = [part.strip() for part in contact_match.group(1).split("|")]
@@ -230,7 +250,7 @@ def verify_resume(
             observed=", ".join(headings),
         ))
 
-    if re.search(r"(?m)^(?:####|>|```|\|.+\|)$", markdown):
+    if re.search(r"(?m)^\s*(?:####|>|```|\|.+\|)", markdown):
         findings.append(_finding(
             VerificationCode.TEMPLATE_STRUCTURE,
             "Resume contains unsupported Markdown structure.",
@@ -296,10 +316,17 @@ def verify_resume(
             ))
 
     source_values = _identity_values(source_resume)
+    generated_values = _identity_values(markdown)
     resume_norm = normalize_text(markdown)
     for field in plan.immutable_source_fields:
         for value in source_values.get(field, []):
-            if normalize_text(value) and normalize_text(value) not in resume_norm:
+            if field == "contact":
+                present = _contact_key(value) in {
+                    _contact_key(item) for item in generated_values["contact"]
+                }
+            else:
+                present = bool(normalize_text(value) and normalize_text(value) in resume_norm)
+            if not present:
                 findings.append(_finding(
                     VerificationCode.IMMUTABLE_IDENTITY_CHANGED,
                     f"Immutable {field} value '{value}' is missing or altered.",
@@ -309,7 +336,7 @@ def verify_resume(
 
     experience = sections.get("PROFESSIONAL EXPERIENCE")
     blocks = _parse_experience(experience)
-    source_blocks = _parse_experience(_parse_sections(source_resume)[1].get("PROFESSIONAL EXPERIENCE"))
+    source_blocks = _source_experience(source_resume)
     malformed = not blocks or any(not block.title or _split_period(block.dates) is None for block in blocks)
     if malformed:
         findings.append(_finding(
@@ -327,24 +354,22 @@ def verify_resume(
                 "Restore source roles in descending order by employment end date.",
                 observed=", ".join(block.dates for block in blocks),
             ))
-        employers = [normalize_text(block.employer) for block in blocks]
-        if any(
-            employers[index] in employers[index + 2:]
-            for index in range(len(employers) - 2)
-            if employers[index] != employers[index + 1]
-        ):
-            findings.append(_finding(
-                VerificationCode.EMPLOYER_NOT_CONTIGUOUS,
-                "Roles for the same employer are split by another employer.",
-                "Keep every employer's adjacent source roles in one contiguous block.",
-            ))
+        # A genuine return to an employer can appear between roles at another
+        # company in reverse chronological order. Chronology, not grouping,
+        # defines the required layout.
     if source_blocks and len(blocks) != len(source_blocks):
         findings.append(_finding(
             VerificationCode.EXPERIENCE_STRUCTURE,
             "Resume does not retain every source role exactly once.",
-            "Restore every source role as one contiguous Professional Experience block.",
+            "Restore every source role as one Professional Experience block.",
             expected=str(len(source_blocks)),
             observed=str(len(blocks)),
+        ))
+    if source_blocks and Counter(map(_role_record, blocks)) != Counter(map(_role_record, source_blocks)):
+        findings.append(_finding(
+            VerificationCode.IMMUTABLE_IDENTITY_CHANGED,
+            "An employment record has an altered employer, title, or period.",
+            "Preserve each source employer, title, and employment period together as one role.",
         ))
 
     return ResumeVerificationResult.from_findings(findings)

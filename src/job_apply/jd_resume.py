@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from typing import Literal
 from typing_extensions import NotRequired
 
@@ -22,6 +23,7 @@ class Employment(BaseModel):
     workplace: str
     period: str
     location: str
+    title: str
     reference_bullets: list[RoleReference]
 
 
@@ -69,9 +71,13 @@ class CoreTechnology(BaseModel):
                 continue
             pattern = rf'(?<![\w+#]){re.escape(term.strip())}(?![\w+#])'
             if canonical(self.name) == 'go' and term.strip().casefold() == 'go':
-                # Bare "go" is also ordinary prose; require an implementation context.
-                pattern = (r'\b(?:using|with|in|built|developed|implemented|wrote|written in)\s+'
-                           r'go\b(?!\s+(?:to|ahead|live|forward|back|through|on)\b)')
+                # Bare "go" is ordinary prose; require an implementation context or noun.
+                pattern = (r'\bgo\b(?=\s+(?:services?|apis?|backends?|microservices?|'
+                           r'applications?|workers?|libraries|modules|code|programs?|pipelines?|'
+                           r'sdks?|runtimes?)\b)|'
+                           r'\b(?:using|with|in|built|developed|implemented|wrote|written in|'
+                           r'shipped|deployed|maintained|scaled)\s+go\b'
+                           r'(?![\s-]+(?:to|ahead|live|forward|back|through|on)\b)')
             if re.search(pattern, text, re.I):
                 return True
         return False
@@ -171,6 +177,7 @@ def _role_source_texts(source: str, anchors: ResumeAnchors) -> list[str]:
     """Return conservative role spans; ambiguous headers have no usable references."""
     lines = source.splitlines()
     positions = []
+    candidate_positions = []
     for role in anchors.employment:
         name = ' '.join(role.workplace.split())
         period = ' '.join(role.period.split())
@@ -180,6 +187,7 @@ def _role_source_texts(source: str, anchors: ResumeAnchors) -> list[str]:
                    and re.search(pattern, ' '.join(line.split()), re.I)
                    and (not period or period.casefold() in
                         ' '.join(' '.join(lines[index:index + 3]).split()).casefold())]
+        candidate_positions.extend(matches)
         positions.append(matches[0] if len(matches) == 1 else None)
     heading = re.compile(r'^\s*(?:#{1,6}\s*)?(?:education|academic(?: background)?|projects|'
                          r'personal projects|certifications|skills|technical skills|publications|'
@@ -190,11 +198,105 @@ def _role_source_texts(source: str, anchors: ResumeAnchors) -> list[str]:
         if start is None:
             spans.append('')
             continue
-        stops = [pos for pos in positions if pos is not None and pos > start]
+        stops = [pos for pos in candidate_positions if pos > start]
         stops.extend(i for i in range(start + 1, len(lines))
                      if heading.match(lines[i]) or ' '.join(lines[i].split()).casefold() in education)
         spans.append(' '.join(' '.join(lines[start:min(stops, default=len(lines))]).split()))
     return spans
+
+
+def _validate_anchor_inventory(source: str, anchors: ResumeAnchors) -> None:
+    """Fail closed when plainly identifiable source identity/history was omitted."""
+    lines = source.splitlines()
+    heading = re.compile(r'^\s*(?:#{1,6}\s*)?(?:professional experience|work experience|experience|'
+                         r'employment history|work history|education|academic background|'
+                         r'projects|certifications|technical skills|skills)\s*:?', re.I)
+    month_year = r'(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:19|20)\d{2}'
+    date_range = re.compile(
+        rf'{month_year}\s*(?:[-–—]|\bto\b)\s*(?:{month_year}|present|current)', re.I
+    )
+    title_marker = re.compile(r'\b(?:engineer|developer|architect|analyst|manager|designer|'
+                              r'consultant|specialist|scientist|director|intern|tester)\b', re.I)
+    education_marker = re.compile(r'\b(?:university|college|bachelor|master|degree|ph\.?d\.?|'
+                                  r'b\.?s\.?|b\.?a\.?|m\.?s\.?|m\.?a\.?)\b', re.I)
+    source_headers: list[tuple[int, str, str, str]] = []
+    education_lines = []
+    section = ''
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        matched_heading = heading.fullmatch(stripped)
+        if matched_heading:
+            section = matched_heading.group(0).lstrip('# ').rstrip(':').strip().casefold()
+            continue
+        if section in {'education', 'academic background'}:
+            if stripped:
+                education_lines.append(stripped.lstrip('-* ').strip())
+            continue
+        if section in {'projects', 'certifications', 'technical skills', 'skills'}:
+            continue
+        if not stripped or stripped.startswith(('-', '*', '•')) or len(stripped) > 180:
+            continue
+        if not matched_heading and education_marker.search(stripped) and not section:
+            education_lines.append(stripped.lstrip('-* ').strip())
+            continue
+        parts = [part.strip() for part in stripped.lstrip('# ').split('|')]
+        period = next((part for part in parts[1:] if date_range.fullmatch(part)), '')
+        if period and parts[0]:
+            inline_title = parts[1] if len(parts) > 2 and parts[1] != period else ''
+            source_headers.append((index, parts[0], period, inline_title))
+        elif (section in {'professional experience', 'work experience', 'experience',
+                          'employment history', 'work history'}
+              and date_range.fullmatch(stripped) and index >= 2):
+            source_title = lines[index - 1].strip().strip('*')
+            workplace = lines[index - 2].strip().lstrip('# ').strip()
+            if title_marker.search(source_title) and workplace and '|' not in workplace:
+                source_headers.append((index - 2, workplace, stripped, source_title))
+
+    anchor_headers = Counter((' '.join(role.workplace.casefold().split()),
+                              ' '.join(role.period.casefold().split())) for role in anchors.employment)
+    expected_headers = Counter((' '.join(name.casefold().split()),
+                                ' '.join(period.casefold().split())) for _, name, period, _ in source_headers)
+    if expected_headers - anchor_headers:
+        raise ValueError('Source employment inventory is incomplete; retry with the full resume.')
+
+    for index, name, period, inline_title in source_headers:
+        next_line = lines[index + 1].strip() if index + 1 < len(lines) else ''
+        source_title = inline_title
+        if not source_title and re.fullmatch(r'\*[^*\n]+\*', next_line):
+            source_title = next_line.strip('*').split('|', 1)[0].strip()
+        elif (not source_title and len(next_line) <= 80 and not next_line.startswith(('-', '•', '#'))
+              and title_marker.search(next_line)
+              and not next_line.endswith(('.', '!', '?'))):
+            source_title = re.sub(r'^title\s*:\s*', '', next_line.split('|', 1)[0], flags=re.I).strip()
+        if source_title:
+            matching = [role for role in anchors.employment
+                        if role.workplace.casefold() == name.casefold()
+                        and role.period.casefold() == period.casefold()]
+            if matching and all(role.title != source_title for role in matching):
+                raise ValueError('Source job title inventory is incomplete; retry with the full resume.')
+
+    header_end = min((index for index, _, _, _ in source_headers), default=len(lines))
+    header_end = min((i for i, line in enumerate(lines[:header_end]) if heading.fullmatch(line.strip())),
+                     default=header_end)
+    contact_header = '\n'.join(lines[:header_end])
+    contact_tokens = re.findall(r'[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|https?://[^\s|]+|'
+                                r'(?:linkedin|github)\.com/[^\s|]+|'
+                                r'(?<!\d)(?:\+\d{1,3}[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}(?!\d)',
+                                contact_header, re.I)
+    contacts = ' '.join(anchors.contacts).casefold()
+    if any(token.casefold().rstrip('.,;') not in contacts for token in contact_tokens):
+        raise ValueError('Source contact inventory is incomplete; retry with the full resume.')
+    for line in lines[:header_end]:
+        if '|' not in line or not any(token in line for token in contact_tokens):
+            continue
+        for part in line.split('|'):
+            value = re.sub(r'^\s*(?:email|phone|mobile|location|linkedin|github|website)\s*:\s*',
+                           '', part.strip(), flags=re.I)
+            if value and value.casefold() != anchors.name.casefold() and value.casefold() not in contacts:
+                raise ValueError('Source contact inventory is incomplete; retry with the full resume.')
+    education = ' '.join(' '.join(item.split()) for item in anchors.education).casefold()
+    if any(' '.join(line.split()).casefold() not in education for line in education_lines):
+        raise ValueError('Source education inventory is incomplete; retry with the full resume.')
 
 
 def _placement(tech: CoreTechnology, markdown: str) -> str:
@@ -296,7 +398,7 @@ def build_jd_resume_graph(model):
             raise ValueError('No hiring requirements identified in the job description.')
         anchors = await extractor.ainvoke([
             SystemMessage(content='Extract only the candidate name, all contact details, every workplace, '
-                          'its location and exact employment dates/duration, and all education details. '
+                          'its historical job title, location and exact employment dates/duration, and all education details. '
                           'Copy verbatim from the resume. List employment newest first. Use an empty '
                           'string/list for unavailable information. For optional role references, select only '
                           'source excerpts that directly demonstrate a listed hiring requirement. Copy the '
@@ -307,9 +409,10 @@ def build_jd_resume_graph(model):
         ])
         source_text = ' '.join(source.split())
         values = [anchors.name, *anchors.contacts, *anchors.education,
-                  *(v for role in anchors.employment for v in (role.workplace, role.period, role.location))]
+                  *(v for role in anchors.employment for v in (role.workplace, role.period, role.location, role.title))]
         if any(' '.join(value.split()) not in source_text for value in values if value):
             raise ValueError('Extracted identity or history differs from the supplied resume.')
+        _validate_anchor_inventory(source, anchors)
         labels = {item.requirement.strip().casefold() for item in plan.requirements}
         # A quote elsewhere in the document is not evidence that this employer owns it.
         for role, role_text in zip(anchors.employment, _role_source_texts(source, anchors), strict=True):
@@ -338,7 +441,8 @@ def build_jd_resume_graph(model):
         job = state['job_description']
         role_count = len(anchors.employment)
         references = [[ref.model_dump() for ref in role.reference_bullets] for role in anchors.employment]
-        role_context = [{'workplace': role.workplace, 'period': role.period, 'location': role.location}
+        role_context = [{'workplace': role.workplace, 'period': role.period, 'location': role.location,
+                         'historical_title': role.title}
                         for role in anchors.employment]
         messages = [
             SystemMessage(content='Write a proposed resume for the supplied job description, not an '
@@ -349,9 +453,10 @@ def build_jd_resume_graph(model):
                           'in Skills. A different language used for a similar API is not equivalent. '
                           'The reference lists correspond to roles in order. Use relevant detail from each '
                           'as optional context, not a checklist or limit. You may add technologies, '
-                          'skills, titles and accomplishments to best match the job description. '
+                          'skills and accomplishments to best match the job description. '
                           'Match each role block to the corresponding ordered employment context. '
-                          'The target job is the role being applied for, not necessarily a historical job title. '
+                          'Historical job titles are source anchors; propose a title only where the source '
+                          'has none. The target job is the role being applied for, not a historical job title. '
                           f'Aim for {CLASSIC_ATS.max_pages} US Letter pages. Distribute '
                           'distinct accomplishments across the entire work history rather than expanding '
                           'only the newest job. For a few roles, aim for 8–10 bullets on recent or highly '
@@ -393,7 +498,7 @@ def build_jd_resume_graph(model):
             lines.append('## PROFESSIONAL EXPERIENCE')
         for employer, role in zip(anchors.employment, content.roles, strict=True):
             lines.extend(['### ' + ' | '.join(filter(None, [employer.workplace, employer.period])),
-                          '*' + ' | '.join(filter(None, [role.title, employer.location])) + '*',
+                          '*' + ' | '.join(filter(None, [employer.title or role.title, employer.location])) + '*',
                           *(f'- {bullet}' for bullet in role.bullets)])
         if anchors.education:
             lines.extend(['## EDUCATION', *anchors.education])

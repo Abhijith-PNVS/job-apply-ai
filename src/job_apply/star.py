@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
 
 class StarBullet(BaseModel):
@@ -15,8 +15,9 @@ class StarBullet(BaseModel):
     technologies: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def require_action_and_result(self) -> "StarBullet":
-        if not self.situation.strip() and not self.task.strip():
+    def require_action_and_result(self, info: ValidationInfo) -> "StarBullet":
+        loading_legacy = isinstance(info.context, dict) and info.context.get("allow_legacy_blank_context")
+        if not self.situation.strip() and not self.task.strip() and not loading_legacy:
             raise ValueError("A STAR bullet requires situation or task context.")
         if not self.action.strip():
             raise ValueError("A STAR bullet requires a concrete action.")
@@ -65,7 +66,7 @@ def assess_star_bullet(text: str) -> StarBulletAssessment:
     numeric_result = bool(re.search(
         r"(?:\b(?:by|to|from)\s+\$?\d+(?:\.\d+)?|"
         r"\b\d+(?:\.\d+)?\s*(?:%|x\b|ms\b|seconds?\b|minutes?\b|hours?\b|"
-        r"days?\b|users?\b|requests?\b|records?\b|incidents?\b|errors?\b))",
+        r"days?\b|users?\b|requests?\b|records?\b|orders?\b|incidents?\b|errors?\b))",
         text,
         re.I,
     ))

@@ -31,7 +31,7 @@ def test_diagnostics_report_only_run_scoped_identifiers_and_placement():
     )
     anchors = ResumeAnchors(
         name='Private Name', contacts=['private@example.test'], education=[],
-        employment=[Employment(workplace='Private Employer', period='2020', location='',
+        employment=[Employment(workplace='Private Employer', period='2020', location='', title='',
                                reference_bullets=[RoleReference(quote='Built C# API', requirement='C#')])],
     )
     state = {
@@ -67,7 +67,7 @@ def test_graph_diagnostics_are_opt_in_and_do_not_expose_input():
                                        story=RoleStory(role_mission='API', defining_requirements=[], acceptance_test='delivery'))
                     if schema is ResumeAnchors:
                         return ResumeAnchors(name='Private Name', contacts=['private@example.test'], education=[],
-                                             employment=[Employment(workplace='Private Company', period='2020', location='',
+                                             employment=[Employment(workplace='Private Company', period='2020', location='', title='',
                                                                     reference_bullets=[RoleReference(quote='Built C# API', requirement='C#')])])
                     if schema is StoryCritique:
                         return StoryCritique(writing_brief=RoleStory(role_mission='API', defining_requirements=[], acceptance_test='delivery'), pitfalls=[])

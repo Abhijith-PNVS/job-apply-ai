@@ -135,6 +135,12 @@ class _LowScoreModel(_FakeModel):
         return super().with_structured_output(schema, **kwargs)
 
 
+class _EmptyWriterModel(_LowScoreModel):
+    async def ainvoke(self, messages):
+        self.writer_calls += 1
+        return AIMessage(content="")
+
+
 def test_foundry_workflow_revises_and_returns_side_effect_free_result() -> None:
     model = _FakeModel()
     graph = build_hosted_graph(model)  # type: ignore[arg-type]
@@ -218,6 +224,21 @@ def test_foundry_workflow_rejects_pass_below_score_threshold() -> None:
     assert result.routing.decision == "revise"
     assert not result.routing.model_review_passed
     assert model.review_calls == 3
+
+
+def test_empty_writer_outputs_still_exhaust_revision_limit() -> None:
+    model = _EmptyWriterModel()
+    graph = build_hosted_graph(model)  # type: ignore[arg-type]
+
+    state = asyncio.run(graph.ainvoke({"messages": [HumanMessage(content=(
+        "RESUME:\n# Ada Candidate\nPython engineer.\n\n"
+        "JOB DESCRIPTION:\nApplied AI engineer using Python."
+    ))]}))
+    result = HostedResult.model_validate_json(state["messages"][-1].content)
+
+    assert model.writer_calls == 3
+    assert result.revision_count == 2
+    assert result.status == "revision_limit_reached"
 
 
 def test_hosted_prompts_require_source_grounding_and_percentage_coverage() -> None:

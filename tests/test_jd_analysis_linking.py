@@ -11,6 +11,7 @@ from job_apply.foundry_workflow import (
     build_hosted_graph,
 )
 from job_apply.models import (
+    CoveragePlacementPlan,
     EvidenceState,
     JDAnalysis,
     JDRequirementLabel,
@@ -349,7 +350,9 @@ def test_linker_rejects_missing_duplicate_or_mutated_jd_labels() -> None:
         import pytest
 
         with pytest.raises(ValueError, match=message):
-            _requirement_contract(analysis, EvidenceLinkResult(requirements=linked))
+            _requirement_contract(
+                analysis, EvidenceLinkResult(requirements=linked), "Python Azure Cloud"
+            )
 
 
 def test_exact_tool_validation_accepts_canonical_tool_from_jd_citation() -> None:
@@ -387,10 +390,14 @@ def test_exact_tool_validation_accepts_canonical_tool_from_jd_citation() -> None
     )
 
     contract = _requirement_contract(
-        analysis, EvidenceLinkResult(requirements=[linked])
+        analysis, EvidenceLinkResult(requirements=[linked]),
+        "Built production Python APIs.",
     )
 
     assert contract.requirements[0].evidence_state is EvidenceState.EXACT
+    assert contract.requirements[0].text == "Python"
+    plan = CoveragePlacementPlan.from_contract(contract)
+    assert plan.placements[0].label == "Python"
 
 
 def test_exact_tool_validation_rejects_related_but_different_tool() -> None:
@@ -430,7 +437,130 @@ def test_exact_tool_validation_rejects_related_but_different_tool() -> None:
     import pytest
 
     with pytest.raises(ValueError, match="exact named tools require exact source evidence"):
-        _requirement_contract(analysis, EvidenceLinkResult(requirements=[linked]))
+        _requirement_contract(
+            analysis, EvidenceLinkResult(requirements=[linked]), "Built LangGraph workflows."
+        )
+
+
+def test_exact_tool_accepts_sentence_final_period_but_not_longer_identifier() -> None:
+    from job_apply.foundry_workflow import _requirement_contract
+    import pytest
+
+    analysis = JDAnalysis(
+        target_role="Python Engineer",
+        role_identity=RoleIdentity(),
+        requirements=[JDRequirementLabel(
+            id="req-python", text="Python", priority="P0",
+            category="exact_tool_framework",
+            citation=SourceCitation(
+                source="job_description", locator="Requirements", quote="Python"
+            ),
+            intended_placements=["technical_skills"],
+        )],
+    )
+
+    def linked(quote: str) -> EvidenceLinkResult:
+        return EvidenceLinkResult(requirements=[RequirementLabel(
+            id="req-python", text="Python", priority="P0",
+            category="exact_tool_framework", evidence_state="exact",
+            citations=[
+                analysis.requirements[0].citation,
+                SourceCitation(source="resume", locator="Experience", quote=quote),
+            ],
+            intended_placements=["technical_skills"],
+        )])
+
+    contract = _requirement_contract(
+        analysis, linked("Implemented APIs in Python."), "Implemented APIs in Python."
+    )
+    assert CoveragePlacementPlan.from_contract(contract).placements[0].label == "Python"
+    with pytest.raises(ValueError, match="exact named tools require exact source evidence"):
+        _requirement_contract(
+            analysis, linked("Built Pythonic tools."), "Built Pythonic tools."
+        )
+
+
+def test_linker_rejects_duplicate_analyzer_ids_before_scoring() -> None:
+    from job_apply.foundry_workflow import _requirement_contract
+    import pytest
+
+    citation = SourceCitation(
+        source="job_description", locator="Qualifications", quote="Python"
+    )
+    analysis = JDAnalysis(
+        target_role="Engineer", role_identity=RoleIdentity(),
+        requirements=[
+            JDRequirementLabel(
+                id="req-1", text=text, priority="P0", category=category,
+                citation=citation, intended_placements=["technical_skills"],
+            )
+            for text, category in [
+                ("Certification", "mandatory"),
+                ("Python", "exact_tool_framework"),
+            ]
+        ],
+    )
+    linked = EvidenceLinkResult(requirements=[RequirementLabel(
+        id="req-1", text="Python", priority="P0", category="exact_tool_framework",
+        evidence_state="exact",
+        citations=[citation, SourceCitation(source="resume", locator="Skills", quote="Python")],
+        intended_placements=["technical_skills"],
+    )])
+    with pytest.raises(ValueError, match="JD analyzer must return unique requirement IDs"):
+        _requirement_contract(analysis, linked, "Python")
+
+
+def test_linker_rejects_fabricated_resume_excerpt_before_scoring() -> None:
+    from job_apply.foundry_workflow import _requirement_contract
+    import pytest
+
+    citation = SourceCitation(
+        source="job_description", locator="Qualifications", quote="Kubernetes"
+    )
+    analysis = JDAnalysis(
+        target_role="Platform Engineer", role_identity=RoleIdentity(),
+        requirements=[JDRequirementLabel(
+            id="req-k8s", text="Kubernetes", priority="P0",
+            category="exact_tool_framework", citation=citation,
+            intended_placements=["experience"],
+        )],
+    )
+    linked = EvidenceLinkResult(requirements=[RequirementLabel(
+        id="req-k8s", text="Kubernetes", priority="P0",
+        category="exact_tool_framework", evidence_state="exact",
+        citations=[
+            citation,
+            SourceCitation(
+                source="resume", locator="Experience", quote="Built Kubernetes platforms"
+            ),
+        ],
+        intended_placements=["experience"],
+    )])
+    with pytest.raises(ValueError, match="resume citation is not present"):
+        _requirement_contract(analysis, linked, "Built Docker services.")
+
+
+def test_sentence_shaped_jd_tool_label_and_quote_are_canonicalized() -> None:
+    from job_apply.foundry_workflow import _canonical_exact_tool_label
+
+    analyzed = JDRequirementLabel(
+        id="req-python", text="Demonstrate proficiency with Python",
+        priority="P0", category="exact_tool_framework",
+        citation=SourceCitation(
+            source="job_description", locator="Requirements",
+            quote="Experience with Python",
+        ),
+        intended_placements=["technical_skills"],
+    )
+    assert _canonical_exact_tool_label(analyzed) == "Python"
+
+
+def test_source_quote_cannot_match_only_inside_longer_technology_name() -> None:
+    from job_apply.foundry_workflow import _excerpt_in_source
+
+    assert not _excerpt_in_source("Java", "Built JavaScript services.")
+    assert not _excerpt_in_source("Go", "Led go-to-market delivery.")
+    assert _excerpt_in_source("Java", "Built Java services.")
 
 
 def test_ey_like_manager_gap_dominates_low_priority_technical_matches() -> None:

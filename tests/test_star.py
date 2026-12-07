@@ -46,3 +46,10 @@ def test_star_assessment_does_not_treat_a_version_as_a_result() -> None:
     assert assessment.has_context
     assert not assessment.has_result
     assert not assessment.passes
+
+
+def test_star_assessment_recognizes_order_count_as_a_result() -> None:
+    assessment = assess_star_bullet(
+        "Automated fulfillment for retail operations, processing 500 orders daily."
+    )
+    assert assessment.has_result

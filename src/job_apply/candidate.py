@@ -84,7 +84,12 @@ class CandidateProfileRepository:
         temporary.replace(self.path)
 
     def load(self) -> CandidateProfile:
-        return CandidateProfile.model_validate_json(self.path.read_text(encoding="utf-8"))
+        # Older persisted profiles allowed STAR bullets without situation/task.
+        # Keep their original content intact while validating new bullets strictly.
+        return CandidateProfile.model_validate_json(
+            self.path.read_text(encoding="utf-8"),
+            context={"allow_legacy_blank_context": True},
+        )
 
     def export_dict(self) -> dict[str, object]:
         return json.loads(self.path.read_text(encoding="utf-8"))

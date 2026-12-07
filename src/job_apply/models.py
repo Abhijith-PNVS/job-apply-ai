@@ -2,11 +2,27 @@
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import NotRequired, TypedDict
+
+
+def exact_tool_mentioned(label: str, text: str) -> bool:
+    """Match a whole tool name, allowing sentence punctuation after it."""
+
+    term = label.strip()
+    if not term:
+        return False
+    suffix = r"(?![\w+#]|\.(?=[\w+#]))"
+    if term.casefold() in {"go", "c", "r"}:
+        # Short language names otherwise match ordinary hyphenated phrases
+        # such as "go-to-market" or "C-suite".
+        suffix = r"(?![\w+#]|\.(?=[\w+#])|-[a-z])"
+    pattern = rf"(?<![\w+#.]){re.escape(term)}{suffix}"
+    return re.search(pattern, text, re.IGNORECASE) is not None
 
 
 class RoleTrack(StrEnum):
@@ -256,7 +272,7 @@ class CoveragePlacement(BaseModel):
                 self.category is RequirementCategory.EXACT_TOOL_FRAMEWORK
                 and self.treatment is PlacementTreatment.EXACT
                 and not any(
-                    self.label.casefold() in citation.quote.casefold()
+                    exact_tool_mentioned(self.label, citation.quote)
                     for citation in self.source_evidence
                 )
             ):
@@ -297,7 +313,7 @@ class CoveragePlacementPlan(BaseModel):
         priority_rank = {priority: index for index, priority in enumerate(RequirementPriority)}
         requirements = sorted(
             contract.requirements,
-            key=lambda item: (priority_rank[item.priority], contract.requirements.index(item)),
+            key=lambda item: priority_rank[item.priority],
         )
         placements: list[CoveragePlacement] = []
         for requirement in requirements:

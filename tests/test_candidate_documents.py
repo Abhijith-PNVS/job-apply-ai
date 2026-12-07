@@ -1,5 +1,8 @@
+import json
+
 from docx import Document
 from pypdf import PdfReader
+from reportlab.platypus import Paragraph
 
 from job_apply.candidate import (
     CandidateProfile,
@@ -64,6 +67,21 @@ def test_profile_repository_round_trip(tmp_path) -> None:
     assert any("safer recovery" in item for item in loaded.evidence_lines())
 
 
+def test_repository_loads_legacy_star_bullet_without_context(tmp_path) -> None:
+    repository = CandidateProfileRepository(tmp_path / "legacy-profile.json")
+    saved = _profile().model_dump(mode="json")
+    star = saved["experiences"][0]["star_bullets"][0]
+    star["situation"] = ""
+    star["task"] = ""
+    repository.path.write_text(json.dumps(saved), encoding="utf-8")
+
+    loaded = repository.load()
+
+    assert loaded.experiences[0].star_bullets[0].situation == ""
+    assert loaded.experiences[0].star_bullets[0].task == ""
+    assert any("Implemented idempotent retries" in line for line in loaded.evidence_lines())
+
+
 def test_docx_and_pdf_export_are_readable(tmp_path) -> None:
     profile = _profile()
     docx_path = export_docx(profile, tmp_path / "resume.docx")
@@ -112,6 +130,23 @@ def test_markdown_docx_and_pdf_exports_are_readable(tmp_path) -> None:
         assert "Automated testing" in text
         for syntax in ("**", "```", "~~", "`", "> ", "1. ", "---"):
             assert syntax not in text
+
+
+def test_pdf_without_contact_uses_body_style_for_summary(tmp_path, monkeypatch) -> None:
+    seen: list[tuple[str, str]] = []
+
+    def record_paragraph(text, style):
+        seen.append((text, style.name))
+        return Paragraph(text, style)
+
+    monkeypatch.setattr("job_apply.documents.Paragraph", record_paragraph)
+    export_markdown_pdf(
+        "# Ada Candidate\n## Professional Summary\nBuilt reliable services.\n",
+        tmp_path / "without-contact.pdf",
+    )
+
+    assert ("Built reliable services.", "Body") in seen
+    assert ("Built reliable services.", "Contact") not in seen
 
 
 def test_sample_derived_docx_design_tokens_are_applied(tmp_path) -> None:

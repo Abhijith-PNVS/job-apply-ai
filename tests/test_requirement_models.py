@@ -15,6 +15,7 @@ from job_apply.models import (
     RoleTrack,
     Seniority,
     SourceCitation,
+    exact_tool_mentioned,
 )
 
 
@@ -306,3 +307,13 @@ def test_contract_rejects_non_deterministic_coverage() -> None:
             requirements=requirements,
             coverage=incorrect,
         )
+
+
+def test_exact_tool_match_accepts_sentence_period_but_not_longer_name() -> None:
+    assert exact_tool_mentioned("Java", "Production Java. services")
+    assert not exact_tool_mentioned("Java", "JavaScript services")
+    assert not exact_tool_mentioned("Java", "Java.js services")
+    assert exact_tool_mentioned("C++", "Built C++ APIs.")
+    assert not exact_tool_mentioned("Go", "Led go-to-market delivery")
+    assert not exact_tool_mentioned("C", "Advised C-suite leaders")
+    assert exact_tool_mentioned("Go", "Shipped Go services")

@@ -143,3 +143,57 @@ def test_verifier_detects_malformed_experience_and_template() -> None:
 
     assert "template_structure" in codes(result)
     assert "experience_structure" in codes(result)
+
+
+def test_verifier_preserves_email_punctuation() -> None:
+    resume = SOURCE.replace("ada@example.com", "ada-example.com")
+    assert "immutable_identity_changed" in codes(
+        verify_resume(resume, SOURCE, CoveragePlacementPlan())
+    )
+
+
+def test_verifier_parses_source_experience_heading_variant() -> None:
+    source = SOURCE.replace("## PROFESSIONAL EXPERIENCE", "## EXPERIENCE")
+    resume = SOURCE.replace(
+        "### Old Corp | 2019 - 2022\n*Software Engineer | Portland, OR*\n- Built Python APIs.\n",
+        "",
+    )
+    result = verify_resume(resume, source, CoveragePlacementPlan())
+    assert "experience_structure" in codes(result)
+    assert "immutable_identity_changed" in codes(result)
+
+
+def test_verifier_allows_return_to_same_employer_in_chronological_order() -> None:
+    source = SOURCE.replace(
+        "### Old Corp | 2019 - 2022\n*Software Engineer | Portland, OR*\n- Built Python APIs.",
+        "### Mid Corp | 2021 - 2024\n*Software Engineer | Portland, OR*\n- Built Python APIs.\n"
+        "### New Corp | 2015 - 2020\n*Engineer | Remote*\n- Built services.",
+    )
+    assert verify_resume(source, source, CoveragePlacementPlan()).passed
+
+
+def test_verifier_rejects_swapped_titles_between_intact_employment_blocks() -> None:
+    resume = SOURCE.replace("*Engineering Lead | Seattle, WA*", "*Software Engineer | Portland, OR*").replace(
+        "*Software Engineer | Portland, OR*\n- Built Python APIs.",
+        "*Engineering Lead | Seattle, WA*\n- Built Python APIs.",
+    )
+    assert "immutable_identity_changed" in codes(
+        verify_resume(resume, SOURCE, CoveragePlacementPlan())
+    )
+
+
+def test_verifier_rejects_prefixed_unsupported_markdown() -> None:
+    for marker in ("> A claim", "#### Extra heading"):
+        resume = SOURCE.replace("Engineering leader.", f"Engineering leader.\n{marker}")
+        assert "template_structure" in codes(
+            verify_resume(resume, SOURCE, CoveragePlacementPlan())
+        )
+
+
+def test_exact_tool_does_not_match_prefix_of_dotted_identifier() -> None:
+    plan = CoveragePlacementPlan(placements=[placement(
+        "req-java", "Java", category="exact_tool_framework", section="technical_skills",
+    )])
+    source = SOURCE.replace("Python, LangGraph", "Python, Java, LangGraph")
+    resume = source.replace("Python, Java, LangGraph", "Python, Java.js, LangGraph")
+    assert "dropped_priority_label" in codes(verify_resume(resume, source, plan))

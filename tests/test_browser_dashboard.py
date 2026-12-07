@@ -275,6 +275,8 @@ def test_dashboard_script_has_valid_javascript(tmp_path) -> None:
     html = TestClient(create_app(store)).get("/").text
     dashboard_script = html.split("<script>", 1)[1].split("</script>", 1)[0]
     subprocess.run([node, "--check"], input=dashboard_script, check=True, capture_output=True, text=True)
+    assert r"JSON.stringify(record) + '\n'" in dashboard_script
+    assert r"JSON.stringify(record) + '\\n'" not in dashboard_script
     assert 'id="confirmation-panel"' not in html
     store.close()
 
