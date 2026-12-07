@@ -125,6 +125,15 @@ def _markdown_blocks(markdown: str) -> list[tuple[str, str]]:
     return blocks
 
 
+def resume_plain_text(markdown: str) -> str:
+    lines = []
+    for kind, text in _markdown_blocks(markdown):
+        if kind == "heading2" and lines and lines[-1]:
+            lines.append("")
+        lines.append(f"• {text}" if kind == "bullet" else text)
+    return "\n".join(lines).strip()
+
+
 def _split_pair(text: str) -> tuple[str, str]:
     left, separator, right = text.partition(" | ")
     return (left, right) if separator else (text, "")

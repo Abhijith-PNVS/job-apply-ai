@@ -12,6 +12,7 @@ __pycache__/
 *.py[cod]
 
 # Local candidate data and generated artifacts
+/docs/samples/
 data/
 output/
 outputs/

@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 from job_apply.dashboard import FoundryResumeGenerator
 from job_apply.jd_resume import Employment, JobPlan, JDReview, ProposedContent, ProposedRole, ResumeAnchors, RoleStory, StoryCritique
@@ -74,7 +75,7 @@ def test_default_resume_uses_optional_role_references_and_bounds_bullets(monkeyp
 
     monkeypatch.setattr('job_apply.dashboard.build_foundry_chat_model', FakeModel)
     if counts[-1] > 10:
-        with pytest.raises(ValueError, match='Invalid roles:'):
+        with pytest.raises(ValueError, match='employment blocks and bullets'):
             asyncio.run(FoundryResumeGenerator().generate(source, job))
         assert calls == list(counts)
         return
@@ -128,6 +129,20 @@ def test_experience_heading_at_start_is_recognized():
     assert _placement(CoreTechnology(name='Python', aliases=[]), markdown) == 'work_bullet'
     assert not _core_stack_gaps([CoreTechnology(name='Python', aliases=[])], markdown)
     assert _placement(CoreTechnology(name='Java', aliases=[]), markdown) == 'elsewhere'
+
+
+def test_pdf_typography_is_equivalent_but_changed_dates_still_fail():
+    from job_apply.jd_resume import _validate_anchors, _role_source_texts
+    from job_apply.generation_errors import WorkflowValidationError
+
+    source = 'Candidate\nField Oﬃce | 2020 – 2022\nBuilt APIs.'
+    anchors = ResumeAnchors(name='Candidate', contacts=[], education=[], employment=[Employment(
+        workplace='Field Office', period='2020 - 2022', location='', title='', reference_bullets=[])])
+    _validate_anchors(source, anchors)
+    assert 'Built APIs.' in _role_source_texts(source, anchors)[0]
+    anchors.employment[0].period = '2019 - 2022'
+    with pytest.raises(WorkflowValidationError, match='employment period'):
+        _validate_anchors(source, anchors)
 
 
 def test_role_source_spans_exclude_education_and_ambiguous_headers():
@@ -288,7 +303,7 @@ def test_new_technology_and_points_are_not_evidence_gated(monkeypatch, add_after
                     if schema is ProposedContent:
                         calls.append(messages)
                         bullet = 'Built C# APIs using .NET Core.' if not add_after_review or len(calls) > 1 else 'Built Java APIs.'
-                        return ProposedContent(summary='Engineer', skill_groups=['C#, .NET Core'],
+                        return ProposedContent(summary='Engineer', skill_groups=['Languages: C#', 'Frameworks: .NET Core'],
                             roles=[ProposedRole(title='Lead Engineer', bullets=[bullet])])
                     assert schema is JDReview
                     return JDReview(verdict='pass', score=90, revision_instructions=[],
@@ -306,7 +321,12 @@ def test_new_technology_and_points_are_not_evidence_gated(monkeypatch, add_after
     assert result.requires_local_approval and not result.automatic_submission_permitted
 
 
-def test_missing_job_technology_rewrites_to_limit_without_confirmation(monkeypatch):
+@pytest.mark.parametrize('scores,expected_status', [
+    ([70] * 5, 'revision_limit_reached'),
+    ([93], 'score_threshold_reached'),
+    ([92, 93], 'score_threshold_reached'),
+])
+def test_missing_job_technology_stops_at_score_or_revision_limit(monkeypatch, scores, expected_status):
     calls = []
 
     class FakeModel:
@@ -328,15 +348,16 @@ def test_missing_job_technology_rewrites_to_limit_without_confirmation(monkeypat
                         return ProposedContent(summary='Engineer', skill_groups=[], roles=[
                             ProposedRole(title='Engineer', bullets=['Built Java APIs.'])])
                     assert schema is JDReview
-                    return JDReview(verdict='revise', score=70, revision_instructions=[],
+                    return JDReview(verdict='revise', score=scores[len(calls) - 1], revision_instructions=[],
                         requirements=[dict(requirement='C#', priority='required', coverage='missing', reason='Missing')],
                         off_target_passages=[])
             return Runner()
 
     monkeypatch.setattr('job_apply.dashboard.build_foundry_chat_model', FakeModel)
     result = asyncio.run(FoundryResumeGenerator().generate('Candidate\nCompany A | 2022\nBuilt Java APIs.', 'Use C#.'))
-    assert len(calls) == 5 and result.revision_count == 4
-    assert result.status == 'revision_limit_reached'
+    assert len(calls) == len(scores) and result.revision_count == len(scores) - 1
+    assert result.status == expected_status
+    assert result.review.verdict == 'revise' and result.requires_local_approval
     assert result.confirmation_items == [] and result.core_stack_gaps
 
 
@@ -394,4 +415,349 @@ def test_target_role_and_ordered_employment_reach_all_stages_on_revision(monkeyp
     assert 'Built Azure platforms.' in result.resume_markdown
     assert result.resume_markdown.index('Company A | 2022 - Present') < result.resume_markdown.index('Company B | 2019 - 2022')
     assert 'University, BS' in result.resume_markdown
+    assert result.requires_local_approval and not result.automatic_submission_permitted
+
+
+@pytest.mark.parametrize('target_role', [
+    'Junior Software Engineer',
+    'Software Engineer (Mid-level)',
+    'Senior Software Engineer',
+    'Staff Software Engineer',
+    'Principal Software Engineer',
+    'Enterprise Architect',
+])
+def test_writer_uses_target_level_and_employment_context_for_draft_and_revision(monkeypatch, target_role):
+    """Level-aware writing applies across roles, not just full-stack postings."""
+    import json
+
+    source = ('Test Candidate\nCompany A | 2022 - Present\nBuilt service APIs.\n'
+              'Company B | 2019 - 2022\nImplemented data integrations.\nExample University, BS')
+    job = f'{target_role}: deliver product services and operate them in production.'
+    writer_calls = []
+    review_calls = []
+
+    class FakeModel:
+        def with_structured_output(self, schema, **kwargs):
+            class Runner:
+                async def ainvoke(self, messages):
+                    if schema is JobPlan:
+                        return JobPlan(target_role=target_role, core_technologies=[],
+                            requirements=[dict(requirement='Deliver product services', priority='required')],
+                            story=RoleStory(role_mission='Deliver services',
+                                defining_requirements=['Deliver product services'],
+                                acceptance_test='Show delivery and operation'))
+                    if schema is ResumeAnchors:
+                        return ResumeAnchors(name='Test Candidate', contacts=[],
+                            education=['Example University, BS'], employment=[
+                                Employment(workplace='Company A', period='2022 - Present',
+                                           location='', title='', reference_bullets=[]),
+                                Employment(workplace='Company B', period='2019 - 2022',
+                                           location='', title='', reference_bullets=[])])
+                    if schema is StoryCritique:
+                        return StoryCritique(writing_brief=RoleStory(role_mission='Deliver services',
+                            defining_requirements=['Deliver product services'],
+                            acceptance_test='Show delivery and operation'), pitfalls=[])
+                    if schema is ProposedContent:
+                        writer_calls.append(messages)
+                        return ProposedContent(summary='Software engineer delivering product services.',
+                            skill_groups=['Backend & APIs: REST'], roles=[
+                                ProposedRole(title='Software Engineer', bullets=['Delivered service APIs.']),
+                                ProposedRole(title='Software Developer', bullets=['Implemented data integrations.'])])
+                    assert schema is JDReview
+                    review_calls.append(messages)
+                    return JDReview(verdict='revise' if len(review_calls) == 1 else 'pass',
+                        score=74 if len(review_calls) == 1 else 90,
+                        revision_instructions=['Make a delivery decision and outcome concrete']
+                        if len(review_calls) == 1 else [],
+                        requirements=[dict(requirement='Deliver product services', priority='required',
+                                           coverage='covered', reason='Service delivery example')],
+                        off_target_passages=[])
+            return Runner()
+
+    monkeypatch.setattr('job_apply.dashboard.build_foundry_chat_model', FakeModel)
+    result = asyncio.run(FoundryResumeGenerator().generate(source, job))
+
+    assert len(writer_calls) == len(review_calls) == 2
+    for messages in writer_calls:
+        assert f'TARGET ROLE (from the job description): {target_role}' in messages[1].content
+        context = messages[1].content.split('ORDERED EMPLOYMENT CONTEXT: ', 1)[1].split('\n', 1)[0]
+        assert json.loads(context) == [
+            {'workplace': 'Company A', 'period': '2022 - Present', 'location': '', 'historical_title': ''},
+            {'workplace': 'Company B', 'period': '2019 - 2022', 'location': '', 'historical_title': ''},
+        ]
+
+    guidance = writer_calls[0][0].content.casefold()
+    for level_pattern in (r'early|entry|junior', r'mid', r'senior', r'staff',
+                          r'principal', r'architect'):
+        assert re.search(level_pattern, guidance), level_pattern
+    assert re.search(r'(?:target|job).{0,100}(?:level|seniority)|'
+                     r'(?:level|seniority).{0,100}(?:target|job)', guidance)
+    assert re.search(r'(?:historical|employment|earlier).{0,130}(?:role|scope|level)|'
+                     r'(?:role|scope|level).{0,130}(?:historical|employment|earlier)', guidance)
+    assert writer_calls[1][0].content == writer_calls[0][0].content
+    assert 'PREVIOUS RESUME:' in writer_calls[1][-1].content
+    assert re.search(r'(?i)(?:level|seniority|scope|ownership|outcome)',
+                     writer_calls[1][-1].content)
+    assert result.revision_count == 1 and result.review.verdict == 'pass'
+
+
+def test_writer_requests_contextual_end_to_end_examples_and_behavior_in_experience(monkeypatch):
+    """Product UI is conditional; ownership and influence belong in work examples."""
+    source = 'Test Candidate\nCompany A | 2022 - Present\nBuilt service APIs.\nExample University, BS'
+    job = 'Senior Full Stack Engineer: build a product interface and supporting services.'
+    writer_system_prompts = []
+
+    class FakeModel:
+        def with_structured_output(self, schema, **kwargs):
+            class Runner:
+                async def ainvoke(self, messages):
+                    if schema is JobPlan:
+                        return JobPlan(target_role='Senior Full Stack Engineer', core_technologies=[],
+                            requirements=[dict(requirement='Product interface delivery', priority='required')],
+                            story=RoleStory(role_mission='Ship product experiences',
+                                defining_requirements=['Product interface delivery'],
+                                acceptance_test='Show product delivery'))
+                    if schema is ResumeAnchors:
+                        return ResumeAnchors(name='Test Candidate', contacts=[],
+                            education=['Example University, BS'], employment=[Employment(
+                                workplace='Company A', period='2022 - Present', location='',
+                                title='', reference_bullets=[])])
+                    if schema is StoryCritique:
+                        return StoryCritique(writing_brief=RoleStory(role_mission='Ship product experiences',
+                            defining_requirements=['Product interface delivery'],
+                            acceptance_test='Show product delivery'), pitfalls=[])
+                    if schema is ProposedContent:
+                        writer_system_prompts.append(messages[0].content)
+                        assert job in messages[1].content
+                        return ProposedContent(summary='Software engineer delivering product systems.',
+                            skill_groups=['Backend & APIs: REST'], roles=[ProposedRole(
+                                title='Engineer', bullets=['Delivered product service APIs.'])])
+                    assert schema is JDReview
+                    return JDReview(verdict='pass', score=90, revision_instructions=[],
+                        requirements=[dict(requirement='Product interface delivery', priority='required',
+                                           coverage='covered', reason='Product example')],
+                        off_target_passages=[])
+            return Runner()
+
+    monkeypatch.setattr('job_apply.dashboard.build_foundry_chat_model', FakeModel)
+    asyncio.run(FoundryResumeGenerator().generate(source, job))
+
+    assert len(writer_system_prompts) == 1
+    guidance = writer_system_prompts[0].casefold()
+    assert re.search(r'(?:user|business).{0,140}(?:need|problem)|'
+                     r'(?:need|problem).{0,140}(?:user|business)', guidance)
+    assert re.search(r'architec|design', guidance)
+    assert re.search(r'trade.?off|technical decision', guidance)
+    assert re.search(r'deliver|implement', guidance)
+    assert re.search(r'operat|production', guidance)
+    assert re.search(r'measur|outcome|scale', guidance)
+    assert re.search(r'(?:user.facing|interface|front.end|\bui\b)', guidance)
+    assert re.search(r'(?i)(?:if|when|where|relevant|calls for|requires).{0,180}'
+                     r'(?:user.facing|interface|front.end|\bui\b)|'
+                     r'(?:user.facing|interface|front.end|\bui\b).{0,180}'
+                     r'(?:if|when|where|relevant|calls for|requires)', guidance)
+    assert re.search(r'mentor|influenc|leadership|cross.team', guidance)
+    assert re.search(r'(?i)(?:mentor|influenc|leadership|cross.team).{0,180}'
+                     r'(?:experience|bullet|action)|'
+                     r'(?:experience|bullet|action).{0,180}'
+                     r'(?:mentor|influenc|leadership|cross.team)', guidance)
+    assert 'technical skills' in guidance
+
+
+def _generate_with_quality_drafts(monkeypatch, first: ProposedContent, corrected: ProposedContent,
+                                  *, invalid_on_revision: bool = False):
+    """Exercise the real graph with only synthetic resume/JD data and a fake model."""
+    source = ('Candidate\ncandidate@example.test\n'
+              'Company A | 2021 - Present | Seattle, WA\n'
+              'Built Python REST APIs with FastAPI.\nUniversity, BS')
+    job = ('Python Developer: build Python REST APIs with FastAPI. '
+           'The role is onsite in Boston, MA; relocation and visa details are discussed separately.')
+    writer_calls = []
+    review_calls = []
+
+    class FakeModel:
+        def with_structured_output(self, schema, **kwargs):
+            class Runner:
+                async def ainvoke(self, messages):
+                    if schema is JobPlan:
+                        return JobPlan(target_role='Python Developer',
+                            core_technologies=[dict(name='Python', aliases=[]), dict(name='FastAPI', aliases=[])],
+                            requirements=[dict(requirement='Python REST APIs', priority='required')],
+                            story=RoleStory(role_mission='Build APIs',
+                                defining_requirements=['Python REST APIs'], acceptance_test='Deliver APIs'))
+                    if schema is ResumeAnchors:
+                        return ResumeAnchors(name='Candidate', contacts=['candidate@example.test'],
+                            education=['University, BS'], employment=[Employment(
+                                workplace='Company A', period='2021 - Present', location='Seattle, WA',
+                                title='', reference_bullets=[])])
+                    if schema is StoryCritique:
+                        return StoryCritique(writing_brief=RoleStory(role_mission='Build APIs',
+                            defining_requirements=['Python REST APIs'], acceptance_test='Deliver APIs'), pitfalls=[])
+                    if schema is ProposedContent:
+                        writer_calls.append(messages)
+                        bad_call = 2 if invalid_on_revision else 1
+                        return first if len(writer_calls) == bad_call else corrected
+                    assert schema is JDReview
+                    review_calls.append(messages)
+                    request_revision = invalid_on_revision and len(review_calls) == 1
+                    return JDReview(verdict='revise' if request_revision else 'pass',
+                        score=80 if request_revision else 90,
+                        revision_instructions=['Sharpen the API delivery example'] if request_revision else [],
+                        requirements=[dict(requirement='Python REST APIs', priority='required',
+                                           coverage='covered', reason='API delivery example')],
+                        off_target_passages=[])
+            return Runner()
+
+    monkeypatch.setattr('job_apply.dashboard.build_foundry_chat_model', FakeModel)
+    return asyncio.run(FoundryResumeGenerator().generate(source, job)), len(writer_calls)
+
+
+def test_summary_excludes_job_search_logistics_but_preserves_historical_role_location(monkeypatch):
+    bad = ProposedContent(
+        summary='Python developer based in Boston, available onsite and willing to relocate; any visa accepted.',
+        skill_groups=['Languages: Python', 'Frameworks: FastAPI'],
+        roles=[ProposedRole(title='Python Engineer', bullets=['Built Python REST APIs with FastAPI.'])])
+    corrected = ProposedContent(
+        summary='Python developer building REST APIs with FastAPI for backend services.',
+        skill_groups=bad.skill_groups, roles=bad.roles)
+
+    result, writer_calls = _generate_with_quality_drafts(monkeypatch, bad, corrected)
+    assert writer_calls == 2
+    summary = result.resume_markdown.split('## PROFESSIONAL SUMMARY\n', 1)[1].split('\n## TECHNICAL SKILLS', 1)[0]
+    assert 'Python' in summary and 'API' in summary
+    assert not re.search(r'(?i)\b(?:Boston|Seattle|onsite|on-site|relocat\w*|visa|local candidate)\b', summary)
+    assert '*Python Engineer | Seattle, WA*' in result.resume_markdown
+    assert result.requires_local_approval and not result.automatic_submission_permitted
+
+
+def test_skills_are_categorized_technical_entries_not_prose_or_soft_skills(monkeypatch):
+    bad = ProposedContent(
+        summary='Python developer building REST APIs with FastAPI for backend services.',
+        skill_groups=['Python and SQL for building reliable applications',
+                      'Strengths: communication, teamwork, leadership',
+                      'Frameworks: FastAPI and eager to learn',
+                      'Location & Work Authorization: Boston, visa status, willing to relocate'],
+        roles=[ProposedRole(title='Python Engineer', bullets=['Built Python REST APIs with FastAPI.'])])
+    corrected = ProposedContent(
+        summary=bad.summary,
+        skill_groups=['Languages: Python, SQL', 'Frameworks: FastAPI', 'Databases: PostgreSQL', 'Tools: Git'],
+        roles=bad.roles)
+
+    result, writer_calls = _generate_with_quality_drafts(monkeypatch, bad, corrected)
+    assert writer_calls == 2
+    section = result.resume_markdown.split('## TECHNICAL SKILLS\n', 1)[1].split('\n## PROFESSIONAL EXPERIENCE', 1)[0]
+    lines = section.splitlines()
+    assert lines and all(line.startswith('- ') and ': ' in line and len(line) <= 100 for line in lines)
+    categories = [line[2:].split(': ', 1)[0].casefold() for line in lines]
+    assert len(categories) == len(set(categories))
+    assert all(term in section for term in ('Python', 'SQL', 'FastAPI'))
+    assert not re.search(r'(?i)\b(?:communication|teamwork|leadership|eager to learn|availability|onsite|Boston|visa|relocat\w*)\b', section)
+    assert result.requires_local_approval and not result.automatic_submission_permitted
+
+
+def test_persistent_nonprofessional_summary_and_skills_fail_without_exposing_text(monkeypatch):
+    from job_apply.generation_errors import ValidationIssue, WorkflowValidationError
+
+    bad = ProposedContent(
+        summary='Based in Boston, willing to relocate for any visa.',
+        skill_groups=['Location & Work Authorization: Boston, visa status'],
+        roles=[ProposedRole(title='Python Engineer', bullets=['Built Python REST APIs with FastAPI.'])])
+    with pytest.raises(WorkflowValidationError) as error:
+        _generate_with_quality_drafts(monkeypatch, bad, bad)
+    assert error.value.issue is ValidationIssue.PRESENTATION
+    assert 'Boston' not in str(error.value) and 'visa status' not in str(error.value)
+
+
+def test_revision_writer_also_retries_summary_and_skill_presentation(monkeypatch):
+    bad = ProposedContent(
+        summary='Python developer onsite in Boston and willing to relocate.',
+        skill_groups=['Location & Work Authorization: Boston', 'Strengths: communication and leadership'],
+        roles=[ProposedRole(title='Python Engineer', bullets=['Built Python REST APIs with FastAPI.'])])
+    corrected = ProposedContent(
+        summary='Python developer delivering REST APIs with FastAPI for backend services.',
+        skill_groups=['Languages: Python', 'Frameworks: FastAPI'], roles=bad.roles)
+
+    result, writer_calls = _generate_with_quality_drafts(
+        monkeypatch, bad, corrected, invalid_on_revision=True)
+    assert writer_calls == 3
+    assert result.revision_count == 1 and result.review.verdict == 'pass'
+    assert 'onsite in Boston' not in result.resume_markdown
+    assert 'Strengths: communication' not in result.resume_markdown
+    assert '*Python Engineer | Seattle, WA*' in result.resume_markdown
+
+
+def test_presentation_rejects_logistics_and_prose_skills_but_allows_technical_hybrid_summary():
+    from job_apply.jd_resume import _presentation_issues
+
+    def issues_for(group: str) -> list[str]:
+        content = ProposedContent(
+            summary='Designed hybrid cloud architecture for Python data platforms.',
+            skill_groups=[group], roles=[])
+        return _presentation_issues(content)
+
+    assert issues_for('Location & Work Authorization: eligible to work') == ['skills']
+    assert issues_for('Frameworks: FastAPI and eager to learn') == ['skills']
+    assert issues_for('Frameworks: FastAPI') == []
+
+
+def test_application_logistics_do_not_become_scored_resume_requirements(monkeypatch):
+    import json
+
+    source = ('Candidate\ncandidate@example.test\n'
+              'Company A | 2021 - Present | Seattle, WA\n'
+              'Built Python REST APIs with FastAPI.\nUniversity, BS')
+    job = ('Python Developer: build Python REST APIs with FastAPI. '
+           'Must be local to Boston, MA, work onsite in Boston, and meet visa requirements.')
+    technical_requirement = 'Python REST API development'
+    reviewed_checklists = []
+
+    class FakeModel:
+        def with_structured_output(self, schema, **kwargs):
+            class Runner:
+                async def ainvoke(self, messages):
+                    if schema is JobPlan:
+                        return JobPlan(target_role='Python Developer',
+                            core_technologies=[dict(name='Python', aliases=[]), dict(name='FastAPI', aliases=[])],
+                            requirements=[
+                                dict(requirement=technical_requirement, priority='required'),
+                                dict(requirement='Local to Boston, MA', priority='required'),
+                                dict(requirement='Onsite work in Boston', priority='required'),
+                                dict(requirement='Visa eligibility', priority='required'),
+                            ],
+                            story=RoleStory(role_mission='Build APIs',
+                                defining_requirements=[technical_requirement, 'Local to Boston, MA'],
+                                acceptance_test='Deliver APIs'))
+                    if schema is ResumeAnchors:
+                        return ResumeAnchors(name='Candidate', contacts=['candidate@example.test'],
+                            education=['University, BS'], employment=[Employment(
+                                workplace='Company A', period='2021 - Present', location='Seattle, WA',
+                                title='', reference_bullets=[])])
+                    if schema is StoryCritique:
+                        return StoryCritique(writing_brief=RoleStory(role_mission='Build APIs',
+                            defining_requirements=[technical_requirement], acceptance_test='Deliver APIs'),
+                            pitfalls=[])
+                    if schema is ProposedContent:
+                        return ProposedContent(
+                            summary='Python developer delivering REST APIs with FastAPI for backend services.',
+                            skill_groups=['Languages: Python', 'Frameworks: FastAPI'],
+                            roles=[ProposedRole(title='Python Engineer',
+                                bullets=['Built Python REST APIs with FastAPI.'])])
+                    assert schema is JDReview
+                    checklist_json = messages[-1].content.split(
+                        'Score each planned requirement once using its exact label and priority:\n', 1)[1].split(
+                            '\nJudge role fit', 1)[0]
+                    reviewed_checklists.append(json.loads(checklist_json)['requirements'])
+                    return JDReview(verdict='pass', score=90, revision_instructions=[],
+                        requirements=[dict(requirement=technical_requirement, priority='required',
+                                           coverage='covered', reason='API delivery example')],
+                        off_target_passages=[])
+            return Runner()
+
+    monkeypatch.setattr('job_apply.dashboard.build_foundry_chat_model', FakeModel)
+    result = asyncio.run(FoundryResumeGenerator().generate(source, job))
+
+    assert reviewed_checklists == [[{'requirement': technical_requirement, 'priority': 'required'}]]
+    assert [check.requirement for check in result.review.requirements] == [technical_requirement]
+    assert result.job_match_percent == 100
+    assert '*Python Engineer | Seattle, WA*' in result.resume_markdown
     assert result.requires_local_approval and not result.automatic_submission_permitted

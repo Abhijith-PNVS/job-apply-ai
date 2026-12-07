@@ -72,7 +72,7 @@ def test_graph_diagnostics_are_opt_in_and_do_not_expose_input():
                     if schema is StoryCritique:
                         return StoryCritique(writing_brief=RoleStory(role_mission='API', defining_requirements=[], acceptance_test='delivery'), pitfalls=[])
                     if schema is ProposedContent:
-                        return ProposedContent(summary='Engineer', skill_groups=['C#'],
+                        return ProposedContent(summary='Engineer', skill_groups=['Languages: C#'],
                                                roles=[ProposedRole(title='Engineer', bullets=['Built C# API.'])])
                     if schema is JDReview:
                         return JDReview(verdict='pass', score=90, revision_instructions=[], off_target_passages=[],

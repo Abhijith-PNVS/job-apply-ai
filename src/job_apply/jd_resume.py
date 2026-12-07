@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter
+import unicodedata
 from typing import Literal
 from typing_extensions import NotRequired
 
@@ -11,6 +12,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 from job_apply.foundry_workflow import HostedState, _human_conversation_text, _split_request
+from job_apply.generation_errors import ValidationIssue, WorkflowValidationError
 from job_apply.resume_design import CLASSIC_ATS
 
 
@@ -136,7 +138,7 @@ class JDReview(BaseModel):
             possible += 2 * weight
             earned += weight * {'covered': 2, 'partial': 1, 'missing': 0}[item.coverage]
         if not possible:
-            raise ValueError('Review did not identify any job requirements.')
+            raise WorkflowValidationError(ValidationIssue.REVIEW)
         return round(100 * earned / possible)
 
 
@@ -153,6 +155,66 @@ class JDResumeResult(BaseModel):
     revision_count: int = 0
     requires_local_approval: bool = True
     automatic_submission_permitted: bool = False
+
+
+_APPLICATION_LOGISTICS = re.compile(
+    r'\b(?:relocat\w*|commut\w*|visa|sponsorship|work\s+authori[sz]\w*|'
+    r'authori[sz]ed\s+to\s+work|eligible\s+to\s+work|work\s+permit|green\s+card|'
+    r'citizen(?:ship)?|(?:on[\s-]?site|hybrid|remote)\s+'
+    r'(?:work|role|position|opportunity|schedule|arrangement|only\b|in\b)|'
+    r'(?:work|working|role|position)\s+(?:on[\s-]?site|hybrid|remote)\b|'
+    r'(?:available|willing|open)\s+(?:(?:for|to\s+work)\s+)?'
+    r'(?:on[\s-]?site|hybrid|remote)\b|'
+    r'(?:based|located|living|residing)\s+in|(?:local|nearby)\s+(?:to|candidate|resident)|'
+    r'only\s+locals?\b|locals?\s+only\b|'
+    r'willing\s+to\s+(?:move|travel)|open\s+to\s+(?:move|work))\b', re.I
+)
+_CITY_STATE = re.compile(
+    r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2},\s*'
+    r'(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|'
+    r'MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|'
+    r'VT|VA|WA|WV|WI|WY|DC)\b', re.I
+)
+_SKILL_CATEGORY = re.compile(r'[A-Za-z][A-Za-z0-9 &/+.-]{0,39}')
+_NONTECHNICAL_SKILL = re.compile(
+    r'\b(?:communication|collaboration|teamwork|interpersonal|adaptability|'
+    r'problem[ -]solving|leadership|work\s+ethic|motivated|passionate|'
+    r'eager\s+to\s+learn|fast\s+learner|'
+    r'expert|proficient|strong|experienced|familiar)\b', re.I
+)
+
+
+def _presentation_issues(content: ProposedContent) -> list[str]:
+    """Check section boundaries and layout without judging whether skills are sourced."""
+
+    issues = []
+    summary = content.summary.strip()
+    if not summary or _APPLICATION_LOGISTICS.search(summary) or _CITY_STATE.search(summary):
+        issues.append('summary')
+
+    categories = set()
+    for group in content.skill_groups:
+        category, separator, values = group.partition(':')
+        category = category.strip()
+        values = values.strip()
+        items = [item.strip() for item in values.split(',')]
+        if (not separator or not _SKILL_CATEGORY.fullmatch(category)
+                or category.casefold() in categories or not values
+                or len(group) > 140 or len(items) > 8 or any(not item for item in items)
+                or (len(items) == 1 and len(values.split()) > 6)
+                or re.search(r'[!?]|\.(?:\s|$)|[;\n]', values)
+                or _APPLICATION_LOGISTICS.search(group) or _CITY_STATE.search(group)
+                or _NONTECHNICAL_SKILL.search(group)):
+            issues.append('skills')
+            break
+        categories.add(category.casefold())
+    return issues
+
+
+def _is_application_constraint(requirement: str) -> bool:
+    """Keep hiring logistics out of the resume-relevance scoring checklist."""
+
+    return bool(_APPLICATION_LOGISTICS.search(requirement))
 
 
 def _experience_bullets(markdown: str) -> str:
@@ -173,20 +235,46 @@ def _core_stack_gaps(technologies: list[CoreTechnology], markdown: str) -> list[
     return gaps
 
 
+_PDF_TYPOGRAPHY = str.maketrans({'–': '-', '—': '-', '‑': '-', '’': "'", '‘': "'", '\u00ad': '',
+                                'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl'})
+
+
+def _anchor_text(value: str) -> str:
+    return ' '.join(unicodedata.normalize('NFC', value).translate(_PDF_TYPOGRAPHY).split())
+
+
+def _validate_anchors(source: str, anchors: ResumeAnchors) -> None:
+    source_text = _anchor_text(source)
+    def check(value: str, issue: ValidationIssue) -> None:
+        if value and _anchor_text(value) not in source_text:
+            raise WorkflowValidationError(issue)
+
+    check(anchors.name, ValidationIssue.NAME)
+    for value in anchors.contacts:
+        check(value, ValidationIssue.CONTACT)
+    for value in anchors.education:
+        check(value, ValidationIssue.EDUCATION)
+    for role in anchors.employment:
+        check(role.workplace, ValidationIssue.WORKPLACE)
+        check(role.period, ValidationIssue.PERIOD)
+        check(role.location, ValidationIssue.LOCATION)
+        check(role.title, ValidationIssue.TITLE)
+
+
 def _role_source_texts(source: str, anchors: ResumeAnchors) -> list[str]:
     """Return conservative role spans; ambiguous headers have no usable references."""
     lines = source.splitlines()
     positions = []
     candidate_positions = []
     for role in anchors.employment:
-        name = ' '.join(role.workplace.split())
-        period = ' '.join(role.period.split())
+        name = _anchor_text(role.workplace)
+        period = _anchor_text(role.period)
         pattern = rf'(?<!\w){re.escape(name)}(?!\w)'
         matches = [index for index, line in enumerate(lines)
                    if name and not line.lstrip().startswith(('-', '*', '•'))
-                   and re.search(pattern, ' '.join(line.split()), re.I)
+                   and re.search(pattern, _anchor_text(line), re.I)
                    and (not period or period.casefold() in
-                        ' '.join(' '.join(lines[index:index + 3]).split()).casefold())]
+                        _anchor_text(' '.join(lines[index:index + 3])).casefold())]
         candidate_positions.extend(matches)
         positions.append(matches[0] if len(matches) == 1 else None)
     heading = re.compile(r'^\s*(?:#{1,6}\s*)?(?:education|academic(?: background)?|projects|'
@@ -383,23 +471,33 @@ def build_jd_resume_graph(model):
                           'level, and distinguish individual contributor from people management roles; '
                           'do not assume a lead is a manager. If no title is stated, infer a concise role '
                           'from the duties without inventing seniority or management responsibilities. '
-                          'List distinct atomic hiring requirements including mandatory tools, experience '
+                          'List distinct atomic resume-relevant hiring requirements including mandatory tools, experience '
                           'duration, core responsibilities and preferred skills. Preserve the exact names '
                           'and distinguish required from preferred. In core_technologies identify each explicitly '
                           'required role-defining language or framework separately (e.g. C# and .NET, not C#/.NET). '
                           'Use only genuine spelling aliases, never alternative tools or optional technologies. '
                           'Return an empty list if there is no defining technology. Exclude benefits and recruiter boilerplate. '
+                          'Location, onsite/remote/hybrid work mode, relocation, commute, visa and work '
+                          'authorization are application conditions, not resume qualifications: do not put '
+                          'them in requirements or the role story. '
                           'Describe the role story: what the employer needs delivered, the few requirements '
                           'that define success, and one observable test an experience example should meet. '
                           'Describe hiring needs, not an invented candidate history.'),
             HumanMessage(content=job),
         ])
+        plan.requirements = [item for item in plan.requirements
+                             if not _is_application_constraint(item.requirement)]
+        plan.story.defining_requirements = [item for item in plan.story.defining_requirements
+                                             if not _is_application_constraint(item)]
         if not plan.requirements:
-            raise ValueError('No hiring requirements identified in the job description.')
+            raise WorkflowValidationError(ValidationIssue.REQUIREMENTS)
         anchors = await extractor.ainvoke([
             SystemMessage(content='Extract only the candidate name, all contact details, every workplace, '
                           'its historical job title, location and exact employment dates/duration, and all education details. '
-                          'Copy verbatim from the resume. List employment newest first. Use an empty '
+                          'Copy each field as one contiguous excerpt from the resume. Preserve case, '
+                          'date formats, separators and contact spelling. Keep separate education or '
+                          'contact excerpts as separate list items rather than joining or rephrasing '
+                          'them. List employment newest first. Use an empty '
                           'string/list for unavailable information. For optional role references, select only '
                           'source excerpts that directly demonstrate a listed hiring requirement. Copy the '
                           'shortest meaningful verbatim quote and its exact checklist label. Do not include '
@@ -407,11 +505,7 @@ def build_jd_resume_graph(model):
             HumanMessage(content=f'HIRING CHECKLIST:\n{plan.model_dump_json()}'),
             HumanMessage(content=source),
         ])
-        source_text = ' '.join(source.split())
-        values = [anchors.name, *anchors.contacts, *anchors.education,
-                  *(v for role in anchors.employment for v in (role.workplace, role.period, role.location, role.title))]
-        if any(' '.join(value.split()) not in source_text for value in values if value):
-            raise ValueError('Extracted identity or history differs from the supplied resume.')
+        _validate_anchors(source, anchors)
         _validate_anchor_inventory(source, anchors)
         labels = {item.requirement.strip().casefold() for item in plan.requirements}
         # A quote elsewhere in the document is not evidence that this employer owns it.
@@ -429,6 +523,8 @@ def build_jd_resume_graph(model):
                           'Return a corrected writing brief: rank role-defining needs first (P0), then core '
                           'duties (P1), then preferences (P2). Put only P0 needs in defining_requirements. '
                           'Keep the acceptance test concrete: what work, in what context, with what outcome? '
+                          'Do not promote location, work mode, relocation, visa or authorization conditions '
+                          'into engineering requirements or the acceptance test. '
                           'Flag up to three pitfalls such as substituting adjacent tools, inflating seniority, '
                           'or listing skills without delivery. Do not write resume text or infer candidate facts.'),
             HumanMessage(content=f"TARGET ROLE (from the job description): {state['job_plan'].target_role}\n"
@@ -449,6 +545,17 @@ def build_jd_resume_graph(model):
                           'assessment of candidate experience. Generate a concise professional summary, '
                           'grouped skills, and a proposed title with up to 10 distinct, single-line STAR '
                           'bullets for each role, newest first. Lead with the most important JD requirements. '
+                          'The Professional Summary must be a technical value proposition: engineering '
+                          'scope, relevant systems and technologies, delivery ownership and outcomes. '
+                          'Do not put city/state, location preferences, onsite/remote/hybrid work mode, '
+                          'relocation, commute, visa or work authorization, or availability in the summary. '
+                          'Technical Skills must be concise, professional technology lists: use distinct '
+                          'labels such as Languages, Backend & APIs, Databases, Cloud & DevOps, and Tools '
+                          'only when relevant, with each group formatted "Category: technology, technology". '
+                          'Use no more than eight concrete items per group; split dense groups by technical '
+                          'category. Do not put sentences, self-ratings, soft skills, location, work mode, '
+                          'relocation or eligibility details in Technical Skills. These rules apply to every '
+                          'draft and rewrite; keep historical employment locations in their role headers. '
                           'Address the core technologies in concrete delivery examples, not just '
                           'in Skills. A different language used for a similar API is not equivalent. '
                           'The reference lists correspond to roles in order. Use relevant detail from each '
@@ -457,6 +564,25 @@ def build_jd_resume_graph(model):
                           'Match each role block to the corresponding ordered employment context. '
                           'Historical job titles are source anchors; propose a title only where the source '
                           'has none. The target job is the role being applied for, not a historical job title. '
+                          'Calibrate technical scope and behavioral examples to the target level and each '
+                          'historical role, showing believable progression rather than assigning the same '
+                          'seniority to every role. For early roles emphasize implementation, testing and '
+                          'collaborative delivery; for mid-level roles show independent feature or service '
+                          'ownership; for senior and staff roles show design decisions, trade-offs, delivery, '
+                          'production operations and technical influence; for principal or architect roles '
+                          'show multi-system direction, standards, migrations and cross-team impact when '
+                          'appropriate. Do not turn individual-contributor leadership into people management. '
+                          'Across the most relevant role blocks, build at least one coherent end-to-end '
+                          'production example: the user or business need, architecture and key technical '
+                          'choice, personally owned delivery and operational follow-through, then concrete '
+                          'scale or a measurable result. Replace generic responsibility statements with '
+                          'specific engineering decisions, actions and outcomes. Demonstrate each relevant '
+                          'JD-required layer in work examples rather than relying on a Skills mention; '
+                          'include a shipped user-facing interface only when the role and history call for '
+                          'one, not as a universal full-stack requirement. Show behavioral strengths such '
+                          'as collaboration, mentoring, design alignment, incident response and cross-team '
+                          'technical leadership through observable experience actions appropriate to the '
+                          'role level, not soft-skill labels in Technical Skills. '
                           f'Aim for {CLASSIC_ATS.max_pages} US Letter pages. Distribute '
                           'distinct accomplishments across the entire work history rather than expanding '
                           'only the newest job. For a few roles, aim for 8–10 bullets on recent or highly '
@@ -476,7 +602,11 @@ def build_jd_resume_graph(model):
         if state['review']:
             actions = [action.model_dump() for action in state['actions'] if action.disposition == 'rewrite']
             messages.append(HumanMessage(content=f"As the Writer, apply these actions in priority order. "
-                f"Keep unrelated content unchanged. You may add relevant experience and technologies.\n"
+                f"Keep unrelated content unchanged. You may add relevant experience and technologies. "
+                f"Preserve level-appropriate progression and turn broad review feedback into concrete "
+                f"technical decisions, delivery, operations, outcomes and observable collaboration or "
+                f"leadership in the relevant experience bullets; do not force an interface or leadership "
+                f"claim into a role where it does not fit.\n"
                 f"PREVIOUS RESUME:\n{state['resume']}\nWRITER ACTIONS:\n{json.dumps(actions)}"))
         for attempt in range(2):
             content = await writer.ainvoke(messages)
@@ -484,12 +614,18 @@ def build_jd_resume_graph(model):
                        if len(role.bullets) > 10
                        or any(not b.strip() or len(b.strip().splitlines()) != 1 for b in role.bullets)
                        or len({' '.join(b.casefold().split()) for b in role.bullets}) != len(role.bullets)]
-            if len(content.roles) == role_count and not invalid:
+            presentation_issues = _presentation_issues(content)
+            if len(content.roles) == role_count and not invalid and not presentation_issues:
                 break
             problem = (f'Expected {role_count} roles, received {len(content.roles)}. '
-                       f'Each role allows up to 10 distinct nonempty single-line bullets. Invalid roles: {invalid}.')
+                       f'Each role allows up to 10 distinct nonempty single-line bullets. Invalid roles: {invalid}. '
+                       'The summary must contain technical value only, without job-search logistics. '
+                       'Each skills group must be a short, unique technical category followed by a '
+                       'comma-separated list of concrete technologies; no prose, soft skills, or logistics. '
+                       f'Sections to correct: {presentation_issues}.')
             if attempt:
-                raise ValueError(problem)
+                issue = ValidationIssue.PRESENTATION if presentation_issues else ValidationIssue.ROLE_FORMAT
+                raise WorkflowValidationError(issue)
             messages.append(HumanMessage(content=f'Regenerate the complete resume. {problem}'))
         lines = [f'# {anchors.name}', ' | '.join(anchors.contacts),
                  '## PROFESSIONAL SUMMARY', content.summary, '## TECHNICAL SKILLS',
@@ -509,16 +645,23 @@ def build_jd_resume_graph(model):
         markdown = state['resume']
         review = await reviewer.ainvoke([
             SystemMessage(content='You are Tech God, an independent technical resume reviewer. Compare '
-                          'the final resume against the job description. List each distinct hiring requirement '
-                          'once, including seniority, experience duration, mandatory technologies, core duties '
+                          'the final resume against the planned resume-relevant requirements, using the '
+                          'full job description only as context. Assess each planned requirement once, '
+                          'including seniority, experience duration, mandatory technologies, core duties '
                           'and preferred qualifications. Ignore recruiter, benefits and EEO boilerplate. '
+                          'Do not score location, work mode, relocation, visa or authorization conditions '
+                          'or request that the writer add them to the resume. '
                           'For each, judge coverage and explain it using the actual resume section or omission. '
                           'A related tool is not an exact match; a skills mention alone does not demonstrate '
                           'delivery. Do not infer years in a technology from total employment duration. '
                           'Score overall technical quality and role alignment from 0–100. Pass only at 85+ '
                           'with no material issues. In off_target_passages quote exact passages from the '
                           'summary, skills or accomplishments that distract from this role and should be '
-                          'removed or refocused; never flag immutable identity fields. Return [] if none. '
+                          'removed or refocused. Application logistics such as location preferences, '
+                          'work mode, relocation, visa and authorization do not belong in the summary or '
+                          'Technical Skills even when the JD mentions them. Technical Skills should be '
+                          'short categorized technology lists, not narrative, self-ratings or soft skills. '
+                          'Never flag immutable identity fields or historical role locations. Return [] if none. '
                           'Give at most three short, actionable edits. For each checklist reason use one '
                           'brief phrase, not a narrative. This is a review '
                           'of the document, not proof of actual qualifications or an ATS prediction.'),
@@ -554,25 +697,31 @@ def build_jd_resume_graph(model):
                                            _diagnostic_event(state, actions)]
         return result
 
+    def stop_reason_for(state: ResumeState) -> str | None:
+        if state['review']['verdict'] == 'pass':
+            return 'passed'
+        if state['review']['score'] > 92:
+            return 'score_threshold_reached'
+        if state['revision_count'] >= 4:
+            return 'revision_limit'
+        if not any(action.disposition == 'rewrite' for action in state['actions']):
+            return 'review_stalled'
+        return None
+
     def after_review(state: ResumeState) -> Literal['generate_jd_resume', 'finalize']:
-        if (state['review']['verdict'] == 'revise' and state['revision_count'] < 4
-                and any(action.disposition == 'rewrite' for action in state['actions'])):
-            return 'generate_jd_resume'
-        return 'finalize'
+        return 'finalize' if stop_reason_for(state) else 'generate_jd_resume'
 
     def finalize(state: ResumeState):
         review = JDReview.model_validate(state['review'])
-        stop_reason = ('passed' if review.verdict == 'pass' else
-                       'revision_limit' if state['revision_count'] >= 4 else
-                       'review_stalled')
+        stop_reason = stop_reason_for(state)
+        status = {'passed': 'jd_resume_for_confirmation', 'revision_limit': 'revision_limit_reached'}.get(stop_reason, stop_reason)
         result = JDResumeResult(target_role=state['job_plan'].target_role,
                                 resume_markdown=state['resume'], review=review, core_stack_gaps=state['core_stack_gaps'],
                                 job_match_percent=review.match_percent(), revision_count=state['revision_count'],
                                 previous_resume=state['previous_resume'] or None,
                                 diagnostics={'events': state.get('diagnostic_events', []), 'stop_reason': stop_reason}
                                 if state.get('diagnostics_enabled', False) else None,
-                                status=('revision_limit_reached' if state['revision_count'] >= 4 else 'review_stalled')
-                                if review.verdict == 'revise' else 'jd_resume_for_confirmation')
+                                status=status)
         return {'messages': [AIMessage(content=result.model_dump_json())]}
 
     graph = StateGraph(ResumeState)
