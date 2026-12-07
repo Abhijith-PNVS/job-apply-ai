@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, field_validator
 
 _MAX_PAGE_BYTES = 2_000_000
 _MAX_REDIRECTS = 5
+_PINNED_ADDRESSES = "job_apply_validated_addresses"
 
 
 class _JobPostingScriptParser(HTMLParser):
@@ -103,13 +104,85 @@ def _resolve_public_addresses(hostname: str) -> list[str]:
     return sorted(addresses)
 
 
-def _validate_public_url(url: str, resolver=_resolve_public_addresses) -> None:
+def _validate_public_url(url: str, resolver=_resolve_public_addresses) -> list[str]:
     parts = urlsplit(url)
     if parts.scheme.casefold() != "https" or not parts.hostname:
         raise ValueError("Scraping is limited to public HTTPS URLs.")
-    addresses = resolver(parts.hostname)
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("Scraping URLs must not contain embedded credentials.")
+    # HTTPX uses this same IDNA-normalized host for the request and cookie jar.
+    hostname = httpx.URL(url).raw_host.decode("ascii")
+    addresses = resolver(hostname)
     if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
         raise ValueError("Scraping private, loopback, or reserved hosts is not allowed.")
+    return addresses
+
+
+def _validated_request(url: str, resolver=_resolve_public_addresses) -> tuple[dict[str, str], dict[str, Any]]:
+    parts = urlsplit(url)
+    addresses = _validate_public_url(url, resolver)
+    hostname = httpx.URL(url).raw_host.decode("ascii")
+    port = parts.port
+    authority = f"[{hostname}]" if ":" in hostname else hostname
+    if port is not None:
+        authority = f"{authority}:{port}"
+    return (
+        {"Host": authority, "Connection": "close"},
+        {_PINNED_ADDRESSES: tuple(addresses), "sni_hostname": hostname},
+    )
+
+
+class _PinnedTransport(httpx.BaseTransport):
+    """Connect to validated IPs without changing the URL used for cookies."""
+
+    def __init__(self, transport: httpx.BaseTransport, *, owns_transport: bool = False) -> None:
+        self.transport = transport
+        self.owns_transport = owns_transport
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        addresses = request.extensions.get(_PINNED_ADDRESSES)
+        if not isinstance(addresses, tuple) or not addresses or any(
+            not ipaddress.ip_address(address).is_global for address in addresses
+        ):
+            raise ValueError("Scraping private, loopback, or reserved hosts is not allowed.")
+
+        extensions = dict(request.extensions)
+        extensions.pop(_PINNED_ADDRESSES)
+        extensions["sni_hostname"] = request.url.raw_host.decode("ascii")
+        for index, address in enumerate(addresses):
+            pinned = httpx.Request(
+                request.method,
+                request.url.copy_with(host=address),
+                headers=request.headers,
+                stream=request.stream,
+                extensions=extensions,
+            )
+            try:
+                return self.transport.handle_request(pinned)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if index == len(addresses) - 1:
+                    raise
+        raise AssertionError("Validated address list unexpectedly exhausted.")
+
+    def close(self) -> None:
+        if self.owns_transport:
+            self.transport.close()
+
+
+def _pinned_client(client: httpx.Client | None) -> httpx.Client:
+    if client is None:
+        transport = _PinnedTransport(httpx.HTTPTransport(trust_env=False), owns_transport=True)
+        return httpx.Client(transport=transport, timeout=20, trust_env=False)
+    # HTTPX has no public transport accessor. Reuse the supplied transport for
+    # injected test clients, but keep cookie handling on this hostname-URL client.
+    transport = _PinnedTransport(client._transport)
+    return httpx.Client(
+        transport=transport,
+        timeout=client.timeout,
+        headers=client.headers,
+        cookies=client.cookies.jar,
+        trust_env=False,
+    )
 
 
 def _plain_text(value: Any) -> str:
@@ -123,8 +196,10 @@ def _job_nodes(value: Any) -> list[dict[str, Any]]:
         return [node for item in value for node in _job_nodes(item)]
     if not isinstance(value, dict):
         return []
-    nodes = [value] if value.get("@type") == "JobPosting" else []
-    for key in ("@graph", "itemListElement"):
+    raw_types = value.get("@type", [])
+    types = raw_types if isinstance(raw_types, list) else [raw_types]
+    nodes = [value] if "JobPosting" in types else []
+    for key in ("@graph", "itemListElement", "item"):
         nodes.extend(_job_nodes(value.get(key)))
     return nodes
 
@@ -156,14 +231,20 @@ class PublicJobPageScraper:
         *,
         resolver=_resolve_public_addresses,
     ) -> None:
-        self.client = client or httpx.Client(timeout=20)
+        self.client = _pinned_client(client)
         self.resolver = resolver
 
     def fetch(self, url: str) -> list[JobPosting]:
         current_url = url
         for _ in range(_MAX_REDIRECTS + 1):
-            _validate_public_url(current_url, self.resolver)
-            with self.client.stream("GET", current_url, follow_redirects=False) as response:
+            headers, extensions = _validated_request(current_url, self.resolver)
+            with self.client.stream(
+                "GET",
+                current_url,
+                headers=headers,
+                extensions=extensions,
+                follow_redirects=False,
+            ) as response:
                 if response.is_redirect:
                     location = response.headers.get("location")
                     if not location:
@@ -184,7 +265,7 @@ class PublicJobPageScraper:
                     if len(body) > _MAX_PAGE_BYTES:
                         raise ValueError("Job page exceeds the 2 MB scraping limit.")
                 html = body.decode(response.encoding or "utf-8", errors="replace")
-                return self._parse(html, str(response.url))
+                return self._parse(html, current_url)
         raise ValueError("Job page exceeded the redirect limit.")
 
     def _parse(self, html: str, page_url: str) -> list[JobPosting]:
@@ -205,7 +286,11 @@ class PublicJobPageScraper:
                 if not title or not company:
                     continue
                 posting_url = urljoin(page_url, str(item.get("url") or page_url))
-                _validate_public_url(posting_url, self.resolver)
+                try:
+                    _validate_public_url(posting_url, self.resolver)
+                except ValueError:
+                    # One invalid item must not suppress other public postings.
+                    continue
                 identifier = item.get("identifier")
                 if isinstance(identifier, dict):
                     identifier = identifier.get("value")
@@ -234,7 +319,9 @@ class PublicATSClient:
     def fetch(self, source: JobSource) -> list[JobPosting]:
         if source.provider is ATSProvider.GREENHOUSE:
             return self._greenhouse(source)
-        return self._lever(source)
+        if source.provider is ATSProvider.LEVER:
+            return self._lever(source)
+        raise ValueError(f"{source.provider} is not a supported public ATS feed.")
 
     def _greenhouse(self, source: JobSource) -> list[JobPosting]:
         response = self.client.get(
@@ -340,8 +427,14 @@ def _public_status(
 ) -> int:
     current_url = url
     for _ in range(_MAX_REDIRECTS + 1):
-        _validate_public_url(current_url, resolver)
-        with client.stream(method, current_url, follow_redirects=False) as response:
+        headers, extensions = _validated_request(current_url, resolver)
+        with client.stream(
+            method,
+            current_url,
+            headers=headers,
+            extensions=extensions,
+            follow_redirects=False,
+        ) as response:
             if response.is_redirect:
                 location = response.headers.get("location")
                 if not location:
@@ -358,10 +451,11 @@ def is_posting_live(
     *,
     resolver=_resolve_public_addresses,
 ) -> bool:
-    status = _public_status(url, client, "HEAD", resolver)
-    if status in {405, 501}:
-        status = _public_status(url, client, "GET", resolver)
-    return 200 <= status < 400
+    with _pinned_client(client) as pinned_client:
+        status = _public_status(url, pinned_client, "HEAD", resolver)
+        if status in {405, 501}:
+            status = _public_status(url, pinned_client, "GET", resolver)
+        return 200 <= status < 400
 
 
 def discover_jobs(sources: list[JobSource], ats: PublicATSClient) -> list[JobPosting]:

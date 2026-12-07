@@ -3,7 +3,7 @@ from __future__ import annotations
 from langgraph.types import Command
 
 from job_apply.agents import DeterministicResumeWriter, DeterministicTechReviewer
-from job_apply.graph import build_workflow, initial_state
+from job_apply.graph import _reviewable_resume, build_workflow, initial_state
 
 
 def _config(thread_id: str) -> dict[str, dict[str, str]]:
@@ -29,7 +29,7 @@ def test_reuses_agents_across_revision_loop_and_resumes_approval() -> None:
         Command(
             resume={
                 "action": "approve",
-                "draft_hash": paused["draft_hash"],
+                "resume_hash": paused["resume_hash"],
                 "note": "",
                 "additional_revisions": 0,
             }
@@ -63,7 +63,7 @@ def test_limit_pauses_then_human_can_extend_the_same_run() -> None:
         Command(
             resume={
                 "action": "revise",
-                "draft_hash": first_pause["draft_hash"],
+                "resume_hash": first_pause["resume_hash"],
                 "note": "Clarify ownership.",
                 "additional_revisions": 2,
             }
@@ -91,7 +91,7 @@ def test_human_can_stop_without_an_extra_generation() -> None:
         Command(
             resume={
                 "action": "stop",
-                "draft_hash": paused["draft_hash"],
+                "resume_hash": paused["resume_hash"],
                 "note": "",
                 "additional_revisions": 0,
             }
@@ -105,11 +105,11 @@ def test_human_can_stop_without_an_extra_generation() -> None:
     assert reviewer.call_count == 1
 
 
-def test_approval_is_bound_to_the_current_draft() -> None:
+def test_approval_is_bound_to_the_current_resume() -> None:
     writer = DeterministicResumeWriter()
     reviewer = DeterministicTechReviewer(pass_at_revision=0)
     graph = build_workflow(writer, reviewer)
-    config = _config("draft-binding")
+    config = _config("resume-binding")
     graph.invoke(initial_state(resume_text="Engineer", job_text="Role"), config)
 
     try:
@@ -117,7 +117,7 @@ def test_approval_is_bound_to_the_current_draft() -> None:
             Command(
                 resume={
                     "action": "approve",
-                    "draft_hash": "stale-draft",
+                    "resume_hash": "stale-resume",
                     "note": "",
                     "additional_revisions": 0,
                 }
@@ -125,41 +125,35 @@ def test_approval_is_bound_to_the_current_draft() -> None:
             config,
         )
     except ValueError as error:
-        assert "current draft" in str(error)
+        assert "current resume" in str(error)
     else:
-        raise AssertionError("A stale draft approval must be rejected.")
+        raise AssertionError("A stale resume approval must be rejected.")
 
 
-def test_candidate_answer_is_saved_then_matching_runs_again() -> None:
+def test_missing_source_evidence_does_not_interrupt_before_writing() -> None:
     writer = DeterministicResumeWriter()
     reviewer = DeterministicTechReviewer(pass_at_revision=0)
     graph = build_workflow(writer, reviewer)
     config = _config("clarification")
 
-    clarification = graph.invoke(
+    review_pause = graph.invoke(
         initial_state(
             resume_text="Created Python automation.",
             job_text="Required: production Python services",
         ),
         config,
     )
-    clarification_payload = clarification["__interrupt__"][0].value
-    assert clarification_payload["kind"] == "candidate_clarification"
-
-    review_pause = graph.invoke(
-        Command(
-            resume={
-                "answers": {
-                    clarification_payload["questions"][0]: (
-                        "Built production Python services."
-                    )
-                },
-                "stop": False,
-            }
-        ),
-        config,
-    )
-
+    assert review_pause["match_report"]["questions"]
     assert review_pause["__interrupt__"][0].value["kind"] == "human_review"
-    assert review_pause["match_report"]["required_coverage"] == 100.0
-    assert len(review_pause["asked_questions"]) == 1
+    assert writer.call_count == 1
+    assert reviewer.call_count == 1
+
+
+def test_legacy_paused_draft_requires_explicit_restart() -> None:
+    try:
+        _reviewable_resume({"draft": "old resume", "draft_hash": "old hash"})
+    except ValueError as error:
+        assert "older checkpoint" in str(error)
+        assert "restart" in str(error)
+    else:
+        raise AssertionError("Legacy approval state must not raise a KeyError or be auto-approved.")

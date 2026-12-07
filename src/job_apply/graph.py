@@ -14,12 +14,22 @@ from job_apply.agents import ResumeWriter, TechReviewer
 from job_apply.matching import DeterministicResumeMatcher, MatchReport
 from job_apply.models import (
     CandidateClarification,
-    DraftResult,
+    ResumeResult,
     HumanDecision,
     ReviewResult,
     ReviewVerdict,
     WorkflowState,
 )
+
+
+def _reviewable_resume(state: WorkflowState) -> tuple[dict[str, object], str]:
+    resume = state.get("resume")
+    resume_hash = state.get("resume_hash")
+    if resume is None or not resume_hash:
+        if "draft" in state or "draft_hash" in state:
+            raise ValueError("This paused run uses an older checkpoint; restart resume generation.")
+        raise ValueError("No generated resume is available for human review.")
+    return resume, resume_hash
 
 
 def build_workflow(
@@ -42,17 +52,6 @@ def build_workflow(
             resume_text=resume_text, job_text=state["job_text"]
         )
         return {"match_report": report.model_dump(mode="json"), "status": "matched"}
-
-    def route_after_match(
-        state: WorkflowState,
-    ) -> Literal["candidate_clarification", "generate_draft"]:
-        report = MatchReport.model_validate(state["match_report"])
-        asked = set(state.get("asked_questions", []))
-        return (
-            "candidate_clarification"
-            if any(question not in asked for question in report.questions)
-            else "generate_draft"
-        )
 
     def candidate_clarification(state: WorkflowState) -> dict[str, object]:
         report = MatchReport.model_validate(state["match_report"])
@@ -80,33 +79,33 @@ def build_workflow(
     ) -> Literal["match_job", "__end__"]:
         return END if state["status"] == "stopped" else "match_job"
 
-    def generate_draft(state: WorkflowState) -> dict[str, object]:
+    def generate_resume(state: WorkflowState) -> dict[str, object]:
         next_revision = state["revision_number"] + 1
-        previous = DraftResult.model_validate(state["draft"]) if state.get("draft") else None
+        previous = ResumeResult.model_validate(state["resume"]) if state.get("resume") else None
         match_report = MatchReport.model_validate(state["match_report"])
         result = writer.write(
             resume_text=state["resume_text"],
             job_text=state["job_text"],
-            previous_draft=previous.content if previous else None,
+            previous_resume=previous.content if previous else None,
             feedback=state.get("revision_feedback", []),
             match_report=match_report,
             revision_number=next_revision,
         )
-        draft_hash = hashlib.sha256(result.content.encode("utf-8")).hexdigest()
+        resume_hash = hashlib.sha256(result.content.encode("utf-8")).hexdigest()
         return {
-            "draft": result.model_dump(mode="json"),
-            "draft_hash": draft_hash,
+            "resume": result.model_dump(mode="json"),
+            "resume_hash": resume_hash,
             "revision_number": next_revision,
             "revision_feedback": [],
-            "status": "drafted",
+            "status": "generated",
         }
 
-    def review_draft(state: WorkflowState) -> dict[str, object]:
-        draft = DraftResult.model_validate(state["draft"])
+    def review_resume(state: WorkflowState) -> dict[str, object]:
+        resume = ResumeResult.model_validate(state["resume"])
         result = reviewer.review(
             resume_text=state["resume_text"],
             job_text=state["job_text"],
-            draft=draft.content,
+            resume=resume.content,
             revision_number=state["revision_number"],
         )
         history = [*state.get("review_history", []), result.model_dump(mode="json")]
@@ -118,30 +117,31 @@ def build_workflow(
 
     def route_after_review(
         state: WorkflowState,
-    ) -> Literal["generate_draft", "human_review"]:
+    ) -> Literal["generate_resume", "human_review"]:
         review = ReviewResult.model_validate(state["review"])
         if review.verdict is ReviewVerdict.PASS:
             return "human_review"
         if state["revision_number"] >= state["revision_limit"]:
             return "human_review"
-        return "generate_draft"
+        return "generate_resume"
 
     def human_review(state: WorkflowState) -> dict[str, object]:
+        resume, resume_hash = _reviewable_resume(state)
         review = ReviewResult.model_validate(state["review"])
         decision = interrupt(
             {
-                "message": "Review the current draft and Tech God findings.",
+                "message": "Review the current resume and Tech God findings.",
                 "kind": "human_review",
                 "revision_number": state["revision_number"],
                 "revision_limit": state["revision_limit"],
                 "review": review.model_dump(mode="json"),
-                "draft": state["draft"],
-                "draft_hash": state["draft_hash"],
+                "resume": resume,
+                "resume_hash": resume_hash,
             },
             response_schema=HumanDecision,
         )
-        if decision.draft_hash != state["draft_hash"]:
-            raise ValueError("Human decision does not match the current draft.")
+        if decision.resume_hash != resume_hash:
+            raise ValueError("Human decision does not match the current resume.")
         if decision.action == "approve":
             return {
                 "human_decision": decision.model_dump(mode="json"),
@@ -164,20 +164,22 @@ def build_workflow(
 
     def route_after_human(
         state: WorkflowState,
-    ) -> Literal["generate_draft", "__end__"]:
-        return "generate_draft" if state["status"] == "revision_requested" else END
+    ) -> Literal["generate_resume", "__end__"]:
+        return "generate_resume" if state["status"] == "revision_requested" else END
 
     builder = StateGraph(WorkflowState)
     builder.add_node("match_job", match_job)
     builder.add_node("candidate_clarification", candidate_clarification)
-    builder.add_node("generate_draft", generate_draft)
-    builder.add_node("review_draft", review_draft)
+    builder.add_node("generate_resume", generate_resume)
+    builder.add_node("review_resume", review_resume)
     builder.add_node("human_review", human_review)
     builder.add_edge(START, "match_job")
-    builder.add_conditional_edges("match_job", route_after_match)
+    # Keep the old clarification node registered for already-paused checkpoints,
+    # but new runs proceed directly to writing regardless of matching questions.
+    builder.add_edge("match_job", "generate_resume")
     builder.add_conditional_edges("candidate_clarification", route_after_clarification)
-    builder.add_edge("generate_draft", "review_draft")
-    builder.add_conditional_edges("review_draft", route_after_review)
+    builder.add_edge("generate_resume", "review_resume")
+    builder.add_conditional_edges("review_resume", route_after_review)
     builder.add_conditional_edges("human_review", route_after_human)
     return builder.compile(checkpointer=checkpointer or InMemorySaver())
 

@@ -89,7 +89,7 @@ def _plain_markdown_inline(text: str) -> str:
         text,
     )
     text = re.sub(
-        r"(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)",
+        r"(?<!\*)\*([^*]+)\*(?!\*)|(?<![\w_])_([^_]+)_(?![\w_])",
         lambda match: match.group(1) or match.group(2),
         text,
     )
@@ -111,6 +111,8 @@ def _markdown_blocks(markdown: str) -> list[tuple[str, str]]:
             blocks.append(("heading2", _plain_markdown_inline(content[3:])))
         elif content.startswith("# "):
             blocks.append(("heading1", _plain_markdown_inline(content[2:])))
+        elif re.fullmatch(r"\*[^*]+\*|_[^_]+_", content):
+            blocks.append(("italic", _plain_markdown_inline(content)))
         elif re.match(r"^(?:[-*+] |\d+[.)] )", content):
             bullet = re.sub(r"^(?:[-*+] |\d+[.)] )", "", content)
             blocks.append(("bullet", _plain_markdown_inline(bullet)))
@@ -123,17 +125,50 @@ def _markdown_blocks(markdown: str) -> list[tuple[str, str]]:
     return blocks
 
 
+def _split_pair(text: str) -> tuple[str, str]:
+    left, separator, right = text.partition(" | ")
+    return (left, right) if separator else (text, "")
+
+
 def export_markdown_docx(markdown: str, output_path: Path) -> Path:
     output = output_path.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
+    section = document.sections[0]
+    section.page_width, section.page_height = Inches(8.5), Inches(11)
+    section.top_margin = Inches(CLASSIC_ATS.top_margin_in)
+    section.bottom_margin = Inches(CLASSIC_ATS.bottom_margin_in)
+    section.left_margin = Inches(CLASSIC_ATS.left_margin_in)
+    section.right_margin = Inches(CLASSIC_ATS.right_margin_in)
+    normal = document.styles["Normal"]
+    normal.font.name = CLASSIC_ATS.font_family
+    normal._element.rPr.rFonts.set(qn("w:eastAsia"), CLASSIC_ATS.font_family)
+    normal.font.size = Pt(CLASSIC_ATS.body_size_pt)
+
     for kind, text in _markdown_blocks(markdown):
-        if kind.startswith("heading"):
-            document.add_heading(text, level=int(kind[-1]))
+        if kind == "heading1":
+            paragraph = document.add_paragraph()
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            paragraph.paragraph_format.space_after = Pt(0)
+            _font(paragraph.add_run(text.upper()), CLASSIC_ATS, CLASSIC_ATS.name_size_pt)
+        elif kind == "heading2":
+            _section_heading(document, text, CLASSIC_ATS)
+        elif kind == "heading3":
+            left, right = _split_pair(text)
+            _right_tab_paragraph(document, left.upper(), right, CLASSIC_ATS, bold=True)
+        elif kind == "italic":
+            left, right = _split_pair(text)
+            _right_tab_paragraph(document, left, right, CLASSIC_ATS, italic=True)
         elif kind == "bullet":
-            document.add_paragraph(text, style="List Bullet")
+            _bullet_paragraph(document, text, CLASSIC_ATS)
+        elif kind == "blank":
+            continue
         else:
-            document.add_paragraph(text)
+            paragraph = document.add_paragraph()
+            if len(document.paragraphs) == 2:
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            paragraph.paragraph_format.space_after = Pt(0)
+            _font(paragraph.add_run(text), CLASSIC_ATS, CLASSIC_ATS.body_size_pt)
     document.save(output)
     return output
 
@@ -143,11 +178,27 @@ def export_markdown_pdf(markdown: str, output_path: Path) -> Path:
     output.parent.mkdir(parents=True, exist_ok=True)
     styles = _pdf_styles(CLASSIC_ATS)
     story = []
+    seen_name = False
+    seen_contact = False
+    in_header = False
     for kind, text in _markdown_blocks(markdown):
         if kind == "heading1":
-            story.append(Paragraph(escape(text), styles["name"]))
-        elif kind in {"heading2", "heading3"}:
-            story.append(Paragraph(escape(text), styles["section"]))
+            story.append(Paragraph(escape(text.upper()), styles["name"]))
+            seen_name = True
+            in_header = True
+        elif kind == "heading2":
+            in_header = False
+            story.append(Paragraph(escape(text.upper()), styles["section"]))
+            if CLASSIC_ATS.section_rule:
+                story.append(HRFlowable(width="100%", thickness=0.7, color=colors.black, spaceAfter=2))
+        elif kind == "heading3":
+            left, right = _split_pair(text)
+            story.append(_pdf_pair(
+                left.upper(), right, 7.5 * inch, styles["company"], styles["right"], 3
+            ))
+        elif kind == "italic":
+            left, right = _split_pair(text)
+            story.append(_pdf_pair(left, right, 7.5 * inch, styles["role"], styles["role"], 0))
         elif kind == "bullet":
             story.append(ListFlowable(
                 [ListItem(Paragraph(escape(text), styles["body"]))],
@@ -155,10 +206,19 @@ def export_markdown_pdf(markdown: str, output_path: Path) -> Path:
                 leftIndent=CLASSIC_ATS.bullet_left_indent_in * inch,
             ))
         elif kind == "blank":
-            story.append(Spacer(1, 4))
+            continue
+        elif in_header and seen_name and not seen_contact:
+            story.append(Paragraph(escape(text), styles["contact"]))
+            seen_contact = True
         else:
             story.append(Paragraph(escape(text), styles["body"]))
-    document = SimpleDocTemplate(str(output), pagesize=LETTER)
+    document = SimpleDocTemplate(
+        str(output), pagesize=LETTER,
+        topMargin=CLASSIC_ATS.top_margin_in * inch,
+        bottomMargin=CLASSIC_ATS.bottom_margin_in * inch,
+        leftMargin=CLASSIC_ATS.left_margin_in * inch,
+        rightMargin=CLASSIC_ATS.right_margin_in * inch,
+    )
     document.build(story)
     return output
 

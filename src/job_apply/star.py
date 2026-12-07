@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
 
 class StarBullet(BaseModel):
@@ -15,7 +15,10 @@ class StarBullet(BaseModel):
     technologies: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def require_action_and_result(self) -> "StarBullet":
+    def require_action_and_result(self, info: ValidationInfo) -> "StarBullet":
+        loading_legacy = isinstance(info.context, dict) and info.context.get("allow_legacy_blank_context")
+        if not self.situation.strip() and not self.task.strip() and not loading_legacy:
+            raise ValueError("A STAR bullet requires situation or task context.")
         if not self.action.strip():
             raise ValueError("A STAR bullet requires a concrete action.")
         if not self.result.strip():
@@ -60,9 +63,14 @@ _RESULT_MARKERS = {
 def assess_star_bullet(text: str) -> StarBulletAssessment:
     words = re.findall(r"[a-zA-Z]+", text.casefold())
     has_action = bool(words and words[0] in _ACTION_VERBS)
-    has_result = bool(_RESULT_MARKERS & set(words)) or bool(
-        re.search(r"\b\d+(?:\.\d+)?%?\b", text)
-    )
+    numeric_result = bool(re.search(
+        r"(?:\b(?:by|to|from)\s+\$?\d+(?:\.\d+)?|"
+        r"\b\d+(?:\.\d+)?\s*(?:%|x\b|ms\b|seconds?\b|minutes?\b|hours?\b|"
+        r"days?\b|users?\b|requests?\b|records?\b|orders?\b|incidents?\b|errors?\b))",
+        text,
+        re.I,
+    ))
+    has_result = bool(_RESULT_MARKERS & set(words)) or numeric_result
     has_context = len(words) >= 8 and bool(
         re.search(r"\b(for|across|within|supporting|to)\b", text, re.I)
     )

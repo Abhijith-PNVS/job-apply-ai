@@ -24,7 +24,8 @@ from job_apply.documents import (
     read_resume,
 )
 from job_apply.foundry_model import build_foundry_chat_model
-from job_apply.foundry_workflow import HostedResult, build_hosted_graph
+from job_apply.foundry_workflow import HostedResult
+from job_apply.jd_resume import JDResumeResult, build_jd_resume_graph
 from job_apply.storage import ApplicationStatus, SQLiteApplicationStore
 
 
@@ -33,24 +34,25 @@ _MAX_TEXT_CHARACTERS = 100_000
 
 
 class ResumeGenerator(Protocol):
-    async def generate(self, resume_text: str, job_text: str) -> HostedResult: ...
+    async def generate(self, resume_text: str, job_text: str) -> HostedResult | JDResumeResult: ...
 
 
 class FoundryResumeGenerator:
     def __init__(self) -> None:
         self._graph = None
 
-    async def generate(self, resume_text: str, job_text: str) -> HostedResult:
+    async def generate(self, resume_text: str, job_text: str, *, diagnostics: bool = False) -> JDResumeResult:
         if self._graph is None:
-            self._graph = build_hosted_graph(build_foundry_chat_model())
+            self._graph = build_jd_resume_graph(build_foundry_chat_model())
         state = await self._graph.ainvoke(
-            {"messages": [{"role": "user", "content": f"RESUME:\n{resume_text}\n\nJOB DESCRIPTION:\n{job_text}"}]}
+            {"messages": [{"role": "user", "content": f"RESUME:\n{resume_text}\n\nJOB DESCRIPTION:\n{job_text}"}],
+             "diagnostics_enabled": diagnostics}
         )
-        return HostedResult.model_validate_json(state["messages"][-1].content)
+        return JDResumeResult.model_validate_json(state["messages"][-1].content)
 
 
 class GenerationResponse(BaseModel):
-    result: HostedResult
+    result: HostedResult | JDResumeResult
     source: str
 
 
@@ -161,6 +163,7 @@ def _dashboard_html() -> str:
     .status.rejected, .status.withdrawn { color: var(--rose); }
     .date { color: var(--muted); font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
     .empty { display: grid; min-height: 310px; place-items: center; padding: 30px; text-align: center; color: var(--muted); }
+    .empty[hidden] { display: none; }
     .empty strong { display: block; margin-bottom: 6px; color: var(--ink); font-size: 17px; }
     .profile-card { padding: 22px; }
     .profile-top { display: flex; align-items: center; gap: 14px; }
@@ -194,6 +197,30 @@ def _dashboard_html() -> str:
     .score { font: 600 46px/1 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--lime); letter-spacing: -.06em; }
     .review-list { margin: 14px 0 0; padding-left: 18px; color: var(--muted); }
     .review-list li { margin: 7px 0; }
+    .analysis { display: none; margin-bottom: 12px; }
+    .analysis.visible { display: block; }
+    .analysis-grid { display: grid; grid-template-columns: minmax(260px, .55fr) minmax(0, 1.45fr); }
+    .analysis-summary { padding: 22px; border-right: 1px solid var(--line); }
+    .identity { margin: 4px 0 16px; font-size: 22px; letter-spacing: -.025em; }
+    .identity-meta { color: var(--muted); text-transform: capitalize; }
+    .coverage-row { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr 42px; align-items: center; gap: 10px; margin: 10px 0; color: var(--muted); font-size: 12px; }
+    .coverage-bar { height: 7px; border-radius: 99px; overflow: hidden; background: rgba(255,255,255,.06); }
+    .coverage-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--mint), var(--lime)); }
+    .routing-card { margin-top: 20px; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.025); }
+    .routing-card strong { display: block; margin-bottom: 5px; color: var(--lime); text-transform: capitalize; }
+    .requirements { overflow-x: auto; }
+    .requirements table { min-width: 820px; }
+    .requirements td { vertical-align: top; font-size: 12px; }
+    .requirement-text { min-width: 210px; color: var(--ink); font-weight: 650; }
+    .evidence { max-width: 300px; color: var(--muted); }
+    .evidence div + div { margin-top: 5px; }
+    .state { display: inline-flex; padding: 3px 7px; border: 1px solid currentColor; border-radius: 999px; text-transform: capitalize; }
+    .state.exact { color: var(--lime); }
+    .state.transferable { color: var(--blue); }
+    .state.unsupported, .state.contradictory { color: var(--rose); }
+    .analysis-notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; border-top: 1px solid var(--line); background: var(--line); }
+    .analysis-note { min-height: 110px; padding: 18px 20px; background: var(--panel-strong); }
+    .analysis-note ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
     .copy-button { margin-left: auto; }
     .skeleton { position: relative; overflow: hidden; color: transparent !important; background: rgba(255,255,255,.04); border-radius: 6px; }
     .skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,.07), transparent); animation: shine 1.3s infinite; }
@@ -204,14 +231,15 @@ def _dashboard_html() -> str:
       .hero { grid-template-columns: 1fr; }
       .hero-note { width: auto; }
       .metrics { grid-template-columns: repeat(2, 1fr); }
-      .layout, .studio-grid, .result-grid { grid-template-columns: 1fr; }
-      .resume-output { border-right: 0; border-bottom: 1px solid var(--line); }
+      .layout, .studio-grid, .result-grid, .analysis-grid { grid-template-columns: 1fr; }
+      .resume-output, .analysis-summary { border-right: 0; border-bottom: 1px solid var(--line); }
+      .analysis-notes { grid-template-columns: 1fr; }
     }
     @media (max-width: 680px) {
       .shell { width: min(100% - 24px, 1460px); padding-top: 14px; }
       .topbar { margin-bottom: 38px; }
       .health { display: none; }
-      .button span { display: none; }
+      .nav-actions .button span { display: none; }
       .hero { margin-bottom: 24px; }
       .hero-copy { font-size: 15px; }
       .metrics { grid-template-columns: 1fr 1fr; }
@@ -252,7 +280,7 @@ def _dashboard_html() -> str:
 
     <section class="panel studio" aria-labelledby="studio-title">
       <div class="panel-head">
-        <div><h2 class="panel-title" id="studio-title">Tailored resume studio</h2><p class="panel-subtitle">Add your source resume and the complete job description. Foundry returns a grounded draft for local review.</p></div>
+        <div><h2 class="panel-title" id="studio-title">Tailored resume studio</h2><p class="panel-subtitle">Add your source resume and the complete job description. The resume supplies identity, education and employment periods. The job description drives proposed role titles, skills and STAR bullets for your review.</p></div>
       </div>
       <form id="generate-form">
         <div class="studio-grid">
@@ -268,6 +296,7 @@ def _dashboard_html() -> str:
         </div>
         <div class="studio-actions">
           <span class="studio-status" id="generation-status">Nothing leaves this local UI except the text sent to your configured Foundry project.</span>
+          <label><input type="checkbox" name="diagnostics" value="true"> Show run diagnostics (no resume text)</label>
           <button class="button primary" id="generate" type="submit"><span>Generate tailored resume</span></button>
         </div>
       </form>
@@ -275,7 +304,7 @@ def _dashboard_html() -> str:
 
     <section class="panel result" id="result" aria-live="polite">
       <div class="panel-head">
-        <div><h2 class="panel-title">Generated draft</h2><p class="panel-subtitle" id="result-status">Awaiting local review</p></div>
+        <div><h2 class="panel-title">Generated resume</h2><p class="panel-subtitle" id="result-status">Awaiting local review</p></div>
         <div class="nav-actions">
           <button class="button copy-button" id="copy-resume" type="button"><span>Copy Markdown</span></button>
           <button class="button download-resume" data-format="docx" type="button" disabled><span>Download DOCX</span></button>
@@ -285,12 +314,45 @@ def _dashboard_html() -> str:
       <div class="result-grid">
         <pre class="resume-output" id="resume-output"></pre>
         <aside class="review-output">
-          <p class="section-label">Technical review</p>
+          <p class="profile-headline" id="target-role" hidden></p>
+          <p class="section-label">Tech God · technical review (out of 100)</p>
+          <ul class="review-list" id="core-stack-gaps" hidden></ul>
+          <details id="diagnostics-panel" hidden><summary>Run diagnostics</summary><pre id="diagnostics-output"></pre></details>
           <div class="score" id="review-score">—</div>
           <p id="review-verdict" class="profile-headline"></p>
           <ul class="review-list" id="review-findings"></ul>
+          <p class="section-label" id="jd-match-score"></p>
+          <details><summary>Requirement checklist</summary><ul class="review-list" id="jd-requirements"></ul></details>
+          <details id="preference-panel" hidden><summary>Compare the previous version</summary>
+            <pre id="previous-version" style="white-space:pre-wrap"></pre>
+            <p>Optional human feedback: download one private preference example containing the job description and both resumes. Nothing is uploaded or used for training automatically.</p>
+            <button type="button" class="button" data-preference="final">Prefer final version</button>
+            <button type="button" class="button" data-preference="previous">Prefer previous version</button>
+          </details>
           <div class="boundary"><strong>Review required.</strong> Generation does not export, autofill, or submit an application.</div>
         </aside>
+      </div>
+    </section>
+
+    <section class="panel analysis" id="match-analysis" aria-labelledby="match-analysis-title">
+      <div class="panel-head"><div><h2 class="panel-title" id="match-analysis-title">Match analysis</h2><p class="panel-subtitle">Deterministic, evidence-linked requirement coverage</p></div></div>
+      <div class="analysis-grid">
+        <aside class="analysis-summary">
+          <p class="section-label">Target role identity</p>
+          <h3 class="identity" id="analysis-role">—</h3>
+          <p class="identity-meta" id="analysis-identity"></p>
+          <p class="section-label">Weighted coverage</p>
+          <div id="coverage-summary"></div>
+          <div class="routing-card"><strong id="routing-decision">—</strong><span id="routing-checks"></span></div>
+        </aside>
+        <div class="requirements">
+          <table><thead><tr><th>Requirement</th><th>Priority / category</th><th>Evidence</th><th>Source evidence</th><th>Suggested placement</th></tr></thead><tbody id="requirement-rows"></tbody></table>
+        </div>
+      </div>
+      <div class="analysis-notes">
+        <div class="analysis-note"><strong>Exact-tool checklist</strong><ul id="exact-tools"></ul></div>
+        <div class="analysis-note"><strong>Unsupported gaps</strong><ul id="unsupported-gaps"></ul></div>
+        <div class="analysis-note"><strong>Verifier failures</strong><ul id="verifier-failures"></ul></div>
       </div>
     </section>
 
@@ -369,6 +431,43 @@ def _dashboard_html() -> str:
       document.getElementById("skills").innerHTML = (profile.skills || []).slice(0, 18).map(skill => `<span class="chip">${escapeHtml(skill)}</span>`).join("") || `<span class="chip">No skills configured</span>`;
     }
 
+    const humanize = value => String(value || "—").replaceAll("_", " ");
+    const listItems = (items, fallback) => (items || []).map(item => `<li>${escapeHtml(item)}</li>`).join("") || `<li>${escapeHtml(fallback)}</li>`;
+
+    function renderMatchAnalysis(result) {
+      const analysis = result.match_analysis;
+      if (!analysis) return;
+      document.getElementById("analysis-role").textContent = analysis.target_role || result.match.target_role;
+      const identity = analysis.role_identity || {};
+      const domains = (identity.domains || []).join(", ");
+      document.getElementById("analysis-identity").textContent = `${humanize(identity.track)} · ${humanize(identity.seniority)}${domains ? ` · ${domains}` : ""}`;
+      const priorityCoverage = analysis.coverage?.by_priority || {};
+      const categoryCoverage = analysis.coverage?.by_category || {};
+      const coverageItems = [
+        ["Overall", analysis.coverage?.overall],
+        ...Object.entries(priorityCoverage).map(([name, value]) => [`Priority ${name}`, value]),
+        ...Object.entries(categoryCoverage).map(([name, value]) => [humanize(name), value])
+      ];
+      document.getElementById("coverage-summary").innerHTML = coverageItems.map(([name, item]) => `<div class="coverage-row"><span>${escapeHtml(name)}</span><span class="coverage-bar"><i style="width:${Math.max(0, Math.min(100, Number(item?.coverage || 0)))}%"></i></span><strong>${escapeHtml(item?.coverage ?? 0)}%</strong></div>`).join("");
+      document.getElementById("requirement-rows").innerHTML = (analysis.requirements || []).map(item => {
+        const evidence = (item.source_evidence || []).map(source => `<div><strong>${escapeHtml(humanize(source.source))}</strong> · ${escapeHtml(source.locator)} — “${escapeHtml(source.quote)}”</div>`).join("") || "<span>None supplied</span>";
+        return `<tr><td class="requirement-text">${escapeHtml(item.text)}</td><td>${escapeHtml(item.priority)}<br>${escapeHtml(humanize(item.category))}</td><td><span class="state ${escapeHtml(item.evidence_state)}">${escapeHtml(humanize(item.evidence_state))}</span></td><td class="evidence">${evidence}</td><td>${escapeHtml((item.placements || []).map(humanize).join(", ") || "omit")}</td></tr>`;
+      }).join("") || `<tr><td colspan="5">No requirement analysis returned.</td></tr>`;
+      document.getElementById("exact-tools").innerHTML = listItems((analysis.exact_tools || []).map(item => `${item.text}: ${humanize(item.evidence_state)}`), "No exact tools identified.");
+      document.getElementById("unsupported-gaps").innerHTML = listItems((analysis.unsupported_gaps || []).map(item => `${item.priority} ${item.text}`), "No unsupported gaps.");
+      document.getElementById("verifier-failures").innerHTML = listItems((result.verification?.findings || []).map(item => `${humanize(item.code)}: ${item.message}`), "Deterministic verifier passed.");
+      const routing = result.routing || {};
+      document.getElementById("routing-decision").textContent = humanize(routing.decision || result.status);
+      const routingDetails = [
+        `Model review ${routing.model_review_passed ? "passed" : "failed"}`,
+        `verifier ${routing.deterministic_verifier_passed ? "passed" : "failed"}`,
+        ...(routing.fixable_violations || []).map(item => `fixable: ${item}`),
+        ...(routing.source_gaps || []).map(item => `source gap: ${item}`)
+      ];
+      document.getElementById("routing-checks").textContent = `${routingDetails.join("; ")}.`;
+      document.getElementById("match-analysis").classList.add("visible");
+    }
+
     function renderProfileFallback() {
       const root = document.getElementById("profile");
       root.querySelector(".avatar").textContent = "AI";
@@ -379,6 +478,19 @@ def _dashboard_html() -> str:
       document.getElementById("skills").innerHTML = `<span class="chip">Local only</span>`;
     }
 
+    let preferencePair = null;
+    document.querySelectorAll('[data-preference]').forEach(button => button.addEventListener('click', () => {
+      if (!preferencePair) return;
+      const {job, previous, final} = preferencePair;
+      const preferFinal = button.dataset.preference === 'final';
+      const record = {prompt: job, chosen: preferFinal ? final : previous, rejected: preferFinal ? previous : final};
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(record) + '\n'], {type: 'application/jsonl'}));
+      link.download = 'private-resume-preference.jsonl';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 0);
+    }));
+
     async function generateResume(event) {
       event.preventDefault();
       const form = event.currentTarget;
@@ -388,21 +500,42 @@ def _dashboard_html() -> str:
       error.classList.remove("visible");
       button.disabled = true;
       status.classList.add("busy");
-      status.textContent = "Generating and independently reviewing the grounded draft…";
+      status.textContent = "Preparing your JD-based resume…";
       try {
-        const response = await fetch("/api/generate", { method: "POST", body: new FormData(form) });
+        preferencePair = null;
+        document.getElementById('preference-panel').hidden = true;
+        document.getElementById('previous-version').textContent = '';
+        const inputs = new FormData(form);
+        const response = await fetch("/api/generate", { method: "POST", body: inputs });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.detail || "Resume generation failed.");
         const result = payload.result;
+        const targetRole = result.target_role || result.match?.target_role || "";
+        document.getElementById("target-role").textContent = targetRole ? `Target role: ${targetRole}` : "";
+        document.getElementById("target-role").hidden = !targetRole;
         document.getElementById("resume-output").textContent = result.resume_markdown;
+        if (result.previous_resume && result.previous_resume !== result.resume_markdown) {
+          preferencePair = {job: inputs.get('job_description'), previous: result.previous_resume, final: result.resume_markdown};
+          document.getElementById('previous-version').textContent = result.previous_resume;
+          document.getElementById('preference-panel').hidden = false;
+        }
         document.querySelectorAll(".download-resume").forEach(element => { element.disabled = false; });
-        document.getElementById("review-score").textContent = result.review.score;
-        document.getElementById("review-verdict").textContent = `${result.review.verdict.toUpperCase()} · ${result.status.replaceAll("_", " ")}`;
-        document.getElementById("review-findings").innerHTML = (result.review.findings || []).map(item => `<li>${escapeHtml(item)}</li>`).join("") || "<li>No material findings.</li>";
+        const coreGaps = document.getElementById("core-stack-gaps");
+        coreGaps.hidden = !result.core_stack_gaps?.length;
+        coreGaps.innerHTML = (result.core_stack_gaps || []).map(gap => `<li><strong>Core stack:</strong> ${escapeHtml(gap)}</li>`).join("");
+        document.getElementById("diagnostics-panel").hidden = !result.diagnostics;
+        document.getElementById("diagnostics-output").textContent = result.diagnostics ? JSON.stringify(result.diagnostics, null, 2) : "";
+        document.getElementById("review-score").textContent = result.review?.score ?? "—";
+        document.getElementById("review-verdict").textContent = result.review ? `${result.review.verdict.toUpperCase()} · ${result.status.replaceAll("_", " ")}` : "JD-based resume ready for local review.";
+        document.getElementById("review-findings").innerHTML = result.review ? listItems([...new Set([...(result.review.off_target_passages || []).map(text => `Remove or refocus: ${text}`), ...(result.review.findings || []), ...result.review.revision_instructions])], "No material findings.") : "";
+        document.getElementById("jd-match-score").textContent = result.job_match_percent == null ? "" : `Resume coverage of JD requirements: ${result.job_match_percent}%`;
+        document.getElementById("jd-requirements").innerHTML = (result.review?.requirements || []).map(item => `<li><strong>${escapeHtml(item.requirement)}</strong> (${escapeHtml(item.priority)}, ${escapeHtml(item.coverage)}): ${escapeHtml(item.reason)}</li>`).join("");
+        document.getElementById("match-analysis").classList.remove("visible");
+        renderMatchAnalysis(result);
         document.getElementById("result-status").textContent = result.requires_local_approval ? "Generated · local approval required" : "Generated";
         document.getElementById("result").classList.add("visible");
         document.getElementById("result").scrollIntoView({ behavior: "smooth", block: "start" });
-        status.textContent = "Draft generated. Review every claim before any local action.";
+        status.textContent = "Resume generated. Review every claim before any local action.";
       } catch (reason) {
         error.textContent = reason instanceof Error ? reason.message : "Unable to generate the resume.";
         error.classList.add("visible");
@@ -439,21 +572,28 @@ def _dashboard_html() -> str:
       document.getElementById("copy-resume").textContent = "Copied";
     });
     document.querySelectorAll(".download-resume").forEach(button => button.addEventListener("click", async () => {
-      const format = button.dataset.format;
-      const response = await fetch(`/api/download/${format}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ markdown: document.getElementById("resume-output").textContent })
-      });
-      if (!response.ok) {
-        const payload = await response.json();
-        throw new Error(payload.detail || `${format.toUpperCase()} download failed.`);
+      const error = document.getElementById("error");
+      error.classList.remove("visible");
+      try {
+        const format = button.dataset.format;
+        const response = await fetch(`/api/download/${format}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ markdown: document.getElementById("resume-output").textContent })
+        });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(payload.detail || `${format.toUpperCase()} download failed.`);
+        }
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = `tailored-resume.${format}`;
+        link.click();
+        URL.revokeObjectURL(link.href);
+      } catch (reason) {
+        error.textContent = reason instanceof Error ? reason.message : "Resume download failed.";
+        error.classList.add("visible");
       }
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(await response.blob());
-      link.download = `tailored-resume.${format}`;
-      link.click();
-      URL.revokeObjectURL(link.href);
     }));
     load();
   </script>
@@ -483,8 +623,8 @@ async def _resume_input_text(resume_text: str, resume_file: UploadFile | None) -
     temporary_path: Path | None = None
     try:
         with NamedTemporaryFile(delete=False, suffix=suffix) as temporary:
-            temporary.write(content)
             temporary_path = Path(temporary.name)
+            temporary.write(content)
         extracted = await asyncio.to_thread(read_resume, temporary_path)
     except Exception as error:
         raise HTTPException(status_code=422, detail="Could not read the uploaded resume.") from error
@@ -526,6 +666,7 @@ def create_app(
         resume_text: str = Form(default=""),
         job_description: str = Form(...),
         resume_file: UploadFile | None = File(default=None),
+        diagnostics: bool = Form(default=False),
     ) -> GenerationResponse:
         job_text = job_description.strip()
         if len(job_text) > _MAX_TEXT_CHARACTERS:
@@ -542,7 +683,12 @@ def create_app(
                 detail="Add a resume with at least 40 characters.",
             )
         try:
-            result = await generator.generate(source_resume, job_text)
+            if diagnostics:
+                if not isinstance(generator, FoundryResumeGenerator):
+                    raise HTTPException(status_code=422, detail="Diagnostics are unavailable for this generator.")
+                result = await generator.generate(source_resume, job_text, diagnostics=True)
+            else:
+                result = await generator.generate(source_resume, job_text)
         except HTTPException:
             raise
         except Exception as error:

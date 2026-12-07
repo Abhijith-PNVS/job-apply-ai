@@ -8,13 +8,13 @@
     },
     {
       "always_applicable": false,
-      "description": "The generated resume draft adheres to ATS formatting rules, including appropriate keyword usage, section ordering, and absence of unsupported formatting elements.",
+      "description": "The generated resume adheres to ATS formatting rules, including appropriate keyword usage, section ordering, and absence of unsupported formatting elements.",
       "id": "ats_formatting_compliance",
       "weight": 7
     },
     {
       "always_applicable": false,
-      "description": "The agent identifies and clearly flags any unsupported claims in the resume draft, providing rationale or evidence for their support status.",
+      "description": "The agent identifies and clearly flags any unsupported claims in the resume, providing rationale or evidence for their support status.",
       "id": "unsupported_claim_detection",
       "weight": 6
     },
@@ -26,7 +26,7 @@
     },
     {
       "always_applicable": false,
-      "description": "The agent reviews all claims in the resume draft to ensure none are left unverified or unchecked.",
+      "description": "The agent reviews all claims in the resume to ensure none are left unverified or unchecked.",
       "id": "claim_verification_completeness",
       "weight": 4
     },

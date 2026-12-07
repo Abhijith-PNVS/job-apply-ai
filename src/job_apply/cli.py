@@ -59,7 +59,7 @@ def main() -> None:
                 Command(resume={"answers": answers, "stop": False}), config
             )
             continue
-        print(f"Draft {payload['revision_number']} scored {payload['review']['score']}.")
+        print(f"Resume {payload['revision_number']} scored {payload['review']['score']}.")
         if args.auto_approve:
             action = "approve"
         else:
@@ -71,7 +71,7 @@ def main() -> None:
             Command(
                 resume={
                     "action": action,
-                    "draft_hash": payload["draft_hash"],
+                    "resume_hash": payload["resume_hash"],
                     "note": note,
                     "additional_revisions": 1 if action == "revise" else 0,
                 }
@@ -80,7 +80,7 @@ def main() -> None:
         )
 
     print(f"Workflow status: {result['status']}")
-    print(result["draft"]["content"])
+    print(result["resume"]["content"])
 
 
 if __name__ == "__main__":

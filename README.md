@@ -6,17 +6,27 @@ A LangGraph-based job application workflow focused on interview conversion.
 
 The first slice proves a deterministic Resume Matcher, a reusable Resume Writer →
 Tech God review loop, a revision limit, LangGraph checkpointing, and a resumable
-human approval interrupt bound to the exact draft hash.
+human approval interrupt bound to the exact resume hash.
 
 The storage foundation includes durable SQLite checkpoints, idempotent Markdown
 export, and distinct prepared/submitted application states.
 
 Implemented product foundations:
 
+- Requirement-first Foundry pipeline: the job description is analyzed before the resume is visible, producing role identity plus atomic P0–P3/category labels
+- Evidence linking classifies every unchanged JD label as `exact`, `transferable`, `unsupported`, or `contradictory`; unsupported gaps stay visible and are never converted into candidate claims
+- Exact-tool semantics require the exact named tool in candidate evidence (for example, LangGraph does not prove LangChain)
+- Deterministic P0/P1/P2/P3 weighting (8/4/2/1) with exact/transferable credit (1/0.5) reports overall, priority, and category coverage
+- Match analysis accounts for every requirement. Resumes retain strong source accomplishments, show directly supported P0/P1 evidence once in a natural section, and omit gap commentary rather than repeating JD keywords.
+- Deterministic resume verification checks assigned coverage, exact tools, ATS structure, immutable identity/history, contiguous roles, and reverse chronology before independent hierarchical review
+- Review routing considers role identity/seniority, mandatory requirements, core scope, exact tools, preferred evidence, integrity, and chronology; fixable resume defects may be revised, but unresolvable P0 or manager-identity source gaps stop the loop
+- Dashboard match analysis exposes role identity, weighted coverage, evidence citations, placements, exact-tool status, unsupported gaps, verifier findings, and routing checks
+- The default dashboard and hosted agent generate a JD-led working resume. The writer may propose technologies, skills, role titles, metrics, and accomplishments that are not present in the source resume. Source accomplishments are optional context, not a requirement for generated content. Name, contact information, education, employers, locations, and employment periods remain anchored to the source. A JD checklist and role story guide the writer, and Tech God reviews the draft for job alignment and technical quality; review feedback can trigger up to four rewrites. The dashboard displays the review and document coverage scores, neither of which predicts an ATS result. Local approval remains required for application actions.
+- Foundry-hosted reasoning is side-effect free. Export, browser fill, and any application action remain local and approval-bound; automatic submission is not permitted
 - Structured local candidate profile with JSON persistence
 - TXT, Markdown, DOCX, and PDF resume import
 - Sample-derived `classic_ats` and `dense_backend` DOCX/PDF resume designs
-- Local DOCX and PDF downloads for generated Markdown drafts
+- Local DOCX and PDF downloads for generated Markdown resumes
 - STAR-derived role bullet contracts and validation
 - Public Greenhouse and Lever discovery adapters
 - Bounded local scraper for schema.org `JobPosting` data on explicitly supplied public HTTPS pages
@@ -43,6 +53,10 @@ Run the local dashboard:
 ```powershell
 uv run --isolated --python 3.14 --with-editable ".[dev]" job-apply-dashboard
 ```
+
+The optional **Show run diagnostics** checkbox reveals in-memory run-local IDs,
+action types, placement states and the stop reason. It does not include resume text,
+contact information, quotations or job-description text.
 
 Discover roles from public career pages that publish schema.org `JobPosting` data:
 
