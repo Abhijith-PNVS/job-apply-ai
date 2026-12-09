@@ -1,8 +1,9 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 from fastapi.testclient import TestClient
 import pytest
@@ -14,7 +15,7 @@ from job_apply.browser import (
     FillPlan,
     FormField,
 )
-from job_apply.dashboard import create_app
+from job_apply.dashboard import _download_stem, _requested_download_stem, create_app, main
 from job_apply.foundry_workflow import (
     HostedMatch,
     HostedMatchAnalysis,
@@ -23,6 +24,7 @@ from job_apply.foundry_workflow import (
     HostedReview,
     ReviewRoutingStatus,
 )
+from job_apply.jd_resume import JDResumeResult, JDReview
 from job_apply.models import (
     CoverageSummary,
     ResumeVerificationFinding,
@@ -34,6 +36,11 @@ from job_apply.models import (
     SourceCitation,
 )
 from job_apply.storage import ApprovalRecord, SQLiteApplicationStore, export_approved_markdown
+
+
+def _studio_client(app):
+    origin = "http://127.0.0.1:8765"
+    return TestClient(app, base_url=origin, headers={"Origin": origin})
 
 
 class FakeResumeGenerator:
@@ -172,6 +179,22 @@ def test_browser_fill_requires_approval_for_exact_plan(tmp_path) -> None:
         raise AssertionError("A changed fill plan must invalidate approval.")
 
 
+def test_dashboard_needs_no_studio_token(tmp_path) -> None:
+    store = SQLiteApplicationStore(tmp_path / "local.db")
+    client = _studio_client(create_app(store))
+    assert client.get('/api/metrics').status_code == 200
+    assert client.get('/session').status_code == 404
+    assert 'set-cookie' not in client.get('/').headers
+    store.close()
+
+
+def test_access_code_cli_flag_is_rejected(monkeypatch) -> None:
+    monkeypatch.setattr(sys, 'argv', ['job-apply-dashboard', '--require-access-code'])
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 2
+
+
 def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
     store = SQLiteApplicationStore(tmp_path / "state.db")
     content = "resume"
@@ -190,7 +213,7 @@ def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
         ),
         store=store,
     )
-    client = TestClient(create_app(store))
+    client = _studio_client(create_app(store))
 
     before = client.get("/api/metrics").json()
     store.confirm_submitted(application.id)
@@ -200,9 +223,16 @@ def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
     assert after["submitted"] == 1
     response = client.get("/")
     assert response.status_code == 200
-    assert "Turn evidence into interviews." in response.text
-    assert 'id="application-rows"' in response.text
-    assert 'fetch("/api/metrics")' in response.text
+    assert '<h1>Resume Studio</h1>' in response.text
+    photo = client.get('/assets/notebook.webp')
+    assert photo.headers['content-type'] == 'image/webp'
+    assert photo.content[8:12] == b'WEBP'
+    assert 'data-format="txt"' in response.text
+    assert 'name="resume_file"' in response.text
+    assert 'name="resume_text"' not in response.text
+    assert 'Application tracker' not in response.text
+    for endpoint in ('/api/metrics', '/api/applications', '/api/profile'):
+        assert endpoint not in response.text
     assert 'data-format="docx"' in response.text
     assert 'data-format="pdf"' in response.text
     assert 'id="target-role" hidden' in response.text
@@ -223,8 +253,6 @@ def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
     assert "analysis.unsupported_gaps" in response.text
     assert "source_evidence" in response.text
     assert "escapeHtml(source.quote)" in response.text
-    assert ".empty[hidden] { display: none; }" in response.text
-    assert ".nav-actions .button span { display: none; }" in response.text
     assert "error.classList.add(\"visible\")" in response.text
     assert "automatic submission" not in response.text.casefold()
     store.close()
@@ -233,7 +261,7 @@ def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
 def test_generate_api_returns_safe_match_analysis_contract(tmp_path) -> None:
     store = SQLiteApplicationStore(tmp_path / "state.db")
     generator = FakeResumeGenerator()
-    client = TestClient(create_app(store, resume_generator=generator))
+    client = _studio_client(create_app(store, resume_generator=generator))
 
     response = client.post(
         "/api/generate",
@@ -241,6 +269,10 @@ def test_generate_api_returns_safe_match_analysis_contract(tmp_path) -> None:
     )
 
     assert response.status_code == 200
+    assert response.json()["plain_text"] == 'Tailored Resume\n\nGrounded content.'
+    assert response.json()["download_stem"] == (
+        f"Candidate_Senior_AI_Engineering_Manager_{date.today().isoformat()}"
+    )
     result = response.json()["result"]
     assert result["match_analysis"]["role_identity"]["track"] == "manager"
     assert result["match_analysis"]["coverage"]["overall"]["coverage"] == 100
@@ -267,12 +299,65 @@ def test_generate_api_returns_safe_match_analysis_contract(tmp_path) -> None:
     store.close()
 
 
+def test_generate_api_uses_jd_result_role_and_candidate_h1_for_download_name(tmp_path) -> None:
+    class SyntheticJDGenerator:
+        async def generate(self, resume_text: str, job_text: str) -> JDResumeResult:
+            return JDResumeResult(
+                target_role='Python Developer',
+                resume_markdown='# Ada Lovelace\n\n## Skills\nPython',
+                review=JDReview(
+                    verdict='pass', score=95, revision_instructions=[],
+                    requirements=[], off_target_passages=[],
+                ),
+                job_match_percent=100,
+                core_stack_gaps=[],
+            )
+
+    store = SQLiteApplicationStore(tmp_path / 'state.db')
+    client = _studio_client(create_app(store, resume_generator=SyntheticJDGenerator()))
+    response = client.post('/api/generate', data={'resume_text': 'r' * 40, 'job_description': 'j' * 40})
+    assert response.status_code == 200
+    assert response.json()['download_stem'] == f'Ada_Lovelace_Python_Developer_{date.today().isoformat()}'
+    store.close()
+
+
+def test_selected_posting_generation_replay_and_pdf(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from job_apply import job_import
+
+    async def synthetic_posting(ref):
+        return 'Engineer', ref.board, 'Develop reliable services and review changes with the platform team.'
+
+    monkeypatch.setattr(job_import, '_fetch', synthetic_posting)
+    generator = FakeResumeGenerator()
+    store = SQLiteApplicationStore(tmp_path / 'studio.db')
+    client = _studio_client(create_app(store, resume_generator=generator))
+    with client:
+        selection = client.post('/api/jobs/import', json={'url': 'https://jobs.lever.co/acme/01234567-89ab-cdef-0123-456789abcdef'}).json()
+        key = selection['job_id']
+        edited = 'Design testable backends for the payments team and maintain secure APIs.'
+        saved = client.put(f'/api/jobs/{key}', json={'description': edited, 'revision': 1})
+        assert saved.json()['revision'] == 2
+        form = {'job_id': key, 'revision': '2', 'operation_id': str(uuid4()), 'resume_text': 'a' * 45}
+        assert client.post('/api/generate', data=dict(form, revision='1')).status_code == 409
+        result = client.post('/api/generate', data=form)
+        assert result.status_code == 200
+        assert client.post('/api/generate', data=form).json() == result.json()
+        with _studio_client(client.app) as other:
+            assert other.post('/api/generate', data=form).json() == result.json()
+        assert client.post('/api/generate', data=dict(form, resume_text='b' * 45)).status_code == 409
+        assert generator.calls == [('a' * 45, edited)]
+        pdf = client.post('/api/download/pdf', json={'markdown': result.json()['result']['resume_markdown']})
+        assert pdf.content.startswith(b'%PDF') and not store.list_applications()
+    store.close()
+
+
 def test_dashboard_script_has_valid_javascript(tmp_path) -> None:
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is required to execute dashboard JavaScript")
     store = SQLiteApplicationStore(tmp_path / "state.db")
-    html = TestClient(create_app(store)).get("/").text
+    html = _studio_client(create_app(store)).get("/").text
     dashboard_script = html.split("<script>", 1)[1].split("</script>", 1)[0]
     subprocess.run([node, "--check"], input=dashboard_script, check=True, capture_output=True, text=True)
     assert r"JSON.stringify(record) + '\n'" in dashboard_script
@@ -283,31 +368,75 @@ def test_dashboard_script_has_valid_javascript(tmp_path) -> None:
 
 def test_dashboard_downloads_generated_markdown_in_supported_formats(tmp_path) -> None:
     store = SQLiteApplicationStore(tmp_path / "state.db")
-    client = TestClient(create_app(store))
+    client = _studio_client(create_app(store))
     markdown = "# Tailored Resume\n\n## Skills\n\n- Python"
     expected = {
         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "pdf": "application/pdf",
     }
+    download_stem = "Ada_Lovelace_Python_Developer_2026-12-03"
 
     for format, media_type in expected.items():
-        response = client.post(f"/api/download/{format}", json={"markdown": markdown})
+        response = client.post(
+            f"/api/download/{format}",
+            json={"markdown": markdown, "download_stem": download_stem},
+        )
         assert response.status_code == 200
         assert response.headers["content-type"] == media_type
         assert response.headers["content-disposition"] == (
-            f'attachment; filename="tailored-resume.{format}"'
+            f'attachment; filename="{download_stem}.{format}"'
         )
         assert response.content.startswith(b"%PDF" if format == "pdf" else b"PK")
 
+    text = client.post(
+        '/api/download/txt',
+        json={'markdown': markdown.replace('Python', '**Python**'), 'download_stem': download_stem},
+    )
+    assert text.text == 'Tailored Resume\n\nSkills\n\n• Python'
+    assert text.headers['content-disposition'] == f'attachment; filename="{download_stem}.txt"'
+    assert text.headers['content-type'].startswith('text/plain')
+    fallback = f"Candidate_Resume_{date.today().isoformat()}"
+    for format in ('txt', 'docx', 'pdf'):
+        response = client.post(f'/api/download/{format}', json={'markdown': markdown})
+        assert response.headers['content-disposition'] == f'attachment; filename="{fallback}.{format}"'
     assert client.post("/api/download/docx", json={"markdown": "  "}).status_code == 422
     assert client.post("/api/download/odt", json={"markdown": markdown}).status_code == 404
+    store.close()
+
+
+def test_download_stem_uses_candidate_h1_role_and_date() -> None:
+    markdown = '# **Ada Lovelace** | Relocation details\n\n## Summary\n\n# Wrong Name'
+    assert _download_stem(markdown, 'Senior Python / API Developer', on_date=date(2026, 12, 3)) == (
+        'Ada_Lovelace_Senior_Python_API_Developer_2026-12-03'
+    )
+    assert _download_stem('## Summary\nNo name', on_date=date(2026, 12, 3)) == (
+        'Candidate_Resume_2026-12-03'
+    )
+
+
+def test_download_stem_sanitizes_untrusted_filename_input(tmp_path) -> None:
+    store = SQLiteApplicationStore(tmp_path / 'state.db')
+    client = _studio_client(create_app(store))
+    malicious = '../Candidate\r\nX-Injected: yes\\resume.pdf'
+    sanitized = _requested_download_stem(malicious)
+    assert sanitized is not None
+    assert '/' not in sanitized and '\\' not in sanitized and '\r' not in sanitized and '\n' not in sanitized
+    assert len(_requested_download_stem('A' * 1_000)) <= 120
+    for format in ('txt', 'docx', 'pdf'):
+        response = client.post(
+            f'/api/download/{format}',
+            json={'markdown': '# Ada Lovelace\n\nContent', 'download_stem': malicious},
+        )
+        assert response.status_code == 200
+        assert response.headers['content-disposition'] == f'attachment; filename="{sanitized}.{format}"'
+        assert 'x-injected:' not in response.headers
     store.close()
 
 
 def test_dashboard_rejects_oversized_pasted_model_inputs(tmp_path) -> None:
     store = SQLiteApplicationStore(tmp_path / "state.db")
     generator = FakeResumeGenerator()
-    client = TestClient(create_app(store, resume_generator=generator))
+    client = _studio_client(create_app(store, resume_generator=generator))
     oversized = "x" * 100_001
 
     resume_response = client.post(

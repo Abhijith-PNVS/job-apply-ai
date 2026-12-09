@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tauri visibility test</title>
+    <link rel="stylesheet" href="style.css">
+    <script defer src="main.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Tauri visibility test</h1>
+      <p>Compare the bright panel in a screen share with protection off and on, then test hide/show.</p>
+      <div class="pattern" aria-label="Bright visibility test pattern">VISIBLE TEST · 12345</div>
+      <div class="buttons">
+        <button id="protect" type="button">Turn protection on</button>
+        <button id="unprotect" type="button">Turn protection off</button>
+        <button id="cycle" type="button">Hide for 1 second, then show</button>
+        <button id="park" type="button">Move off-screen for 1 second, then restore (experimental)</button>
+      </div>
+      <p id="status" role="status" aria-live="polite">Reading Windows display affinity…</p>
+      <p id="history"></p>
+      <small>0x0 = no restriction; 0x1 = monitor-only; 0x11 = Windows reports exclusion. Even 0x11 can coincide with a black rectangle after hide/show; verify the actual share.</small>
+    </main>
+  </body>
+</html>

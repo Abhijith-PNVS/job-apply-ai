@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Resume Studio Assistant</title>
+<style>
+*{box-sizing:border-box}body{width:390px;margin:0;padding:16px;color:#202848;font:14px/1.45 system-ui}h1,h2{font-size:18px;margin:0 0 8px}h2{font-size:15px}section{margin:16px 0;border-top:1px solid #c5cada;padding-top:12px}button,input,textarea{font:inherit}button{padding:6px 10px;margin:4px 0;cursor:pointer}textarea,input:not([type=checkbox]){width:100%;padding:5px}label{display:block;margin:5px 0}p,small{overflow-wrap:anywhere}#approve{background:#93213a;color:white;border:0;border-radius:4px}#status{color:#28447c}a{color:#173f81}[hidden]{display:none!important}
+</style></head><body>
+<h1>Resume Studio Assistant</h1>
+<a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">Open local Studio</a>
+<section><h2>1. Import this posting</h2><button id="scan">Scan JD</button>
+<div id="capture" hidden><label>Job description<textarea id="jd" rows="6" maxlength="100000"></textarea></label><button id="send">Replace JD in Studio</button></div></section>
+<section><h2>2. Fill this application</h2><p id="posting">Scan and send a job first.</p><button id="inspect">Preview fields and resume</button>
+<div id="preview" hidden><p id="destination"></p><div id="fields"></div><label id="file-row" hidden><input id="attach" type="checkbox"> Attach generated PDF</label><small id="artifact"></small>
+<details><summary>Review generated resume text</summary><pre id="text" style="white-space:pre-wrap"></pre></details>
+<p>Filling may send data to this site immediately. You handle navigation and final submission.</p><button id="approve">Approve this fill</button></div></section>
+<button id="forget">Forget selected job</button><p role="status" id="status"></p>
+<script src="studio.js"></script><script src="form.js"></script><script src="popup.js"></script></body></html>

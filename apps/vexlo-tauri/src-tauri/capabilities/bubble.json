@@ -1,0 +1,6 @@
+{
+  "identifier": "bubble",
+  "description": "The restore icon can only invoke guarded application commands.",
+  "windows": ["bubble"],
+  "permissions": ["core:default"]
+}

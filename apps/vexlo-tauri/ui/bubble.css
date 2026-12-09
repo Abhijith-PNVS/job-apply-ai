@@ -1,0 +1,8 @@
+:root { color-scheme: dark; --accent: #8b5cf6; }
+:root[data-mode="light"] { color-scheme: light; --accent: #7c3aed; }
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+body { padding: 4px; }
+button { display: grid; place-items: center; width: 100%; height: 100%; padding: 0; overflow: hidden; border: 1px solid var(--accent); border-radius: 50%; background: #0d0b13; cursor: pointer; touch-action: none; box-shadow: 0 4px 14px #0006; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; transform: scale(1.5); user-select: none; -webkit-user-drag: none; }

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>VEXLO - Capture check</title>
+    <link rel="icon" href="assets/vexlo-mark.png">
+    <link rel="stylesheet" href="styles.css">
+    <script defer src="renderer.js"></script>
+  </head>
+  <body>
+    <div class="app-frame">
+      <header class="topbar">
+        <a class="brand" href="#workflow" aria-label="VEXLO capture check, workflow">
+          <img class="brand-icon" src="assets/vexlo-mark.png" alt="">
+          <span class="brand-copy"><strong>VEXLO</strong><small>capture check</small></span>
+        </a>
+        <nav class="main-nav" aria-label="Sections">
+          <a class="current" href="#workflow" aria-current="page">Workflow</a>
+          <a href="#appearance-title">Edit</a>
+          <a href="#target-title">Help</a>
+        </nav>
+        <button id="collapse-button" class="icon-button" type="button" aria-label="Collapse to floating icon" title="Collapse to floating icon">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 15h8"/></svg>
+        </button>
+      </header>
+
+      <main id="workflow" class="canvas">
+        <div class="canvas-inner">
+          <header class="canvas-heading">
+            <p class="eyebrow">Local desktop test</p>
+            <h1>Capture protection, verified</h1>
+            <p class="intro">Control this window, then ask a participant what appears in your screen share.</p>
+          </header>
+
+          <div class="workflow-grid">
+            <svg class="connections" viewBox="0 0 1200 620" preserveAspectRatio="none" fill="none" aria-hidden="true">
+              <path d="M290 145 C350 145 335 245 410 245"/>
+              <path d="M290 475 C350 475 335 370 410 370"/>
+              <path d="M735 290 C795 290 780 210 845 210"/>
+              <path d="M735 335 C795 335 780 415 845 415"/>
+            </svg>
+
+            <div class="left-stack">
+              <section class="node control" aria-labelledby="control-title">
+                <div class="node-top">
+                  <h2 id="control-title" class="node-name"><span class="node-dot"></span>Capture</h2>
+                  <span class="badge">Local window</span>
+                </div>
+                <div class="control-row">
+                  <div><p class="field-label">Capture protection</p><p class="node-copy">Request exclusion from screen capture.</p></div>
+                  <label class="switch">
+                    <input id="protection-toggle" type="checkbox" aria-label="Exclude this window from capture">
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+                <div id="status" class="status" role="status" aria-live="polite">Checking settingâ€¦</div>
+                <p id="platform" class="platform"></p>
+              </section>
+
+              <section class="node appearance" aria-labelledby="appearance-title">
+                <div class="node-top"><h2 id="appearance-title" class="node-name"><span class="node-dot"></span>Appearance</h2></div>
+                <p class="node-copy">Choose a mode and text color.</p>
+                <div class="mode-choice" role="group" aria-label="Display mode">
+                  <button id="mode-light" type="button" aria-pressed="false" disabled>Light</button>
+                  <button id="mode-dark" type="button" aria-pressed="true" disabled>Dark</button>
+                </div>
+                <p class="field-label">Text color</p>
+                <div class="ink-choice" role="group" aria-label="Text color">
+                  <button id="ink-neutral" type="button" data-ink="neutral" aria-pressed="true" disabled><span class="swatch" aria-hidden="true"></span>Neutral</button>
+                  <button id="ink-blue" type="button" data-ink="blue" aria-pressed="false" disabled><span class="swatch" aria-hidden="true"></span>Blue</button>
+                  <button id="ink-green" type="button" data-ink="green" aria-pressed="false" disabled><span class="swatch" aria-hidden="true"></span>Green</button>
+                  <button id="ink-warm" type="button" data-ink="warm" aria-pressed="false" disabled><span class="swatch" aria-hidden="true"></span>Warm</button>
+                </div>
+                <p id="appearance-status" role="status" aria-live="polite"></p>
+              </section>
+            </div>
+
+            <section class="node core" aria-labelledby="core-title">
+              <div class="node-top">
+                <h2 id="core-title" class="node-name"><span class="node-dot violet"></span>Vexlo core</h2>
+                <span class="badge accent">Local test</span>
+              </div>
+              <div class="vexlo-stage" aria-hidden="true">
+                <svg class="vexlo-art" viewBox="0 0 360 240" fill="none">
+                  <g class="vexlo-motion">
+                    <ellipse cx="180" cy="120" rx="140" ry="72" transform="rotate(-23 180 120)"/>
+                    <ellipse cx="180" cy="120" rx="105" ry="49" transform="rotate(24 180 120)"/>
+                    <ellipse cx="180" cy="120" rx="73" ry="34" transform="rotate(-33 180 120)"/>
+                    <circle class="satellite" cx="58" cy="153" r="5"/>
+                    <circle class="satellite" cx="296" cy="62" r="4"/>
+                    <circle class="satellite" cx="254" cy="178" r="3"/>
+                  </g>
+                  <circle class="vexlo-center" cx="180" cy="120" r="18"/>
+                  <circle class="vexlo-center-inner" cx="180" cy="120" r="8"/>
+                </svg>
+              </div>
+              <h3 id="shortcuts-title">Windows shortcuts</h3>
+              <p class="node-copy">Select a key, then press two modifiers and a letter, digit, or F-key. Escape cancels.</p>
+              <form id="shortcut-form">
+                <label>Show/hide <button id="visibility-key" class="shortcut-key" type="button" disabled>Loadingâ€¦</button></label>
+                <label>Protection <button id="protection-key" class="shortcut-key" type="button" disabled>Loadingâ€¦</button></label>
+                <label>Collapse/restore <button id="collapse-key" class="shortcut-key" type="button" disabled>Loadingâ€¦</button></label>
+                <button id="save-shortcuts" class="save-button" type="submit" disabled>Save shortcuts</button>
+              </form>
+              <p id="shortcut-save-status" role="status" aria-live="polite"></p>
+              <div class="shortcut-statuses">
+                <p id="visibility-shortcut">Checking show/hide shortcutâ€¦</p>
+                <p id="protection-shortcut">Checking protection shortcutâ€¦</p>
+                <p id="collapse-shortcut">Checking collapse shortcutâ€¦</p>
+              </div>
+            </section>
+
+            <section class="node target" aria-labelledby="target-title">
+              <div class="node-top">
+                <h2 id="target-title" class="node-name"><span class="node-dot"></span>Preview</h2>
+                <span class="badge">Manual check</span>
+              </div>
+              <div class="preview-stage">
+                <div class="pattern" aria-hidden="true"></div>
+                <span class="preview-caption">Diagnostic pattern</span>
+              </div>
+              <div class="target-copy">
+                <h3>Verify the share</h3>
+                <p>Ask a participant whether the pattern is visible. Toggle protection and compare what they see.</p>
+                <ol>
+                  <li>Check with protection off.</li>
+                  <li>Turn protection on and compare.</li>
+                  <li>Turn it off again to confirm.</li>
+                </ol>
+                <p class="warning">The switch reports a requested setting, not proof of capture exclusion. A camera can still see the display.</p>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+
+      <footer class="statusbar"><span>VEXLO - local capture check</span><span>Verify in the exact meeting app and sharing mode</span></footer>
+    </div>
+  </body>
+</html>
