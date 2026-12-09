@@ -158,7 +158,10 @@ class JDResumeResult(BaseModel):
 
 
 _APPLICATION_LOGISTICS = re.compile(
-    r'\b(?:relocat\w*|commut\w*|visa|sponsorship|work\s+authori[sz]\w*|'
+    r'\b(?:relocat\w*|commut\w*|sponsorship|work\s+authori[sz]\w*|'
+    r'visa\s+(?:eligibility|status|sponsorship|sponsor(?:ship)?|requirements?|authorization|required)|'
+    r'(?:work\s+)?(?:visa|immigration)\s+(?:eligibility|status|sponsorship|authorization|required)|'
+    r'(?:require|needs?|must|eligible).{0,30}\bvisa\b|'
     r'authori[sz]ed\s+to\s+work|eligible\s+to\s+work|work\s+permit|green\s+card|'
     r'citizen(?:ship)?|(?:on[\s-]?site|hybrid|remote)\s+'
     r'(?:work|role|position|opportunity|schedule|arrangement|only\b|in\b)|'
@@ -173,7 +176,7 @@ _CITY_STATE = re.compile(
     r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2},\s*'
     r'(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|'
     r'MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|'
-    r'VT|VA|WA|WV|WI|WY|DC)\b', re.I
+    r'VT|VA|WA|WV|WI|WY|DC)\b'
 )
 _SKILL_CATEGORY = re.compile(r'[A-Za-z][A-Za-z0-9 &/+.-]{0,39}')
 _NONTECHNICAL_SKILL = re.compile(

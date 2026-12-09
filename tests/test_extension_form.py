@@ -18,13 +18,14 @@ HTML = '''<form action="/apply">
 <label>LinkedIn <select><option></option></select></label>
 <label>Social security number <input></label>
 <fieldset><legend>Emergency contact</legend><label>Name <input></label></fieldset>
+<div aria-label="Emergency contact alternate"><label>Full name <input id="alternate-name"></label></div>
 <button>Submit</button></form>'''
 
 
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel='msedge')
+        browser = pw.chromium.launch()
         yield browser
         browser.close()
 

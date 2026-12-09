@@ -17,7 +17,7 @@ URL = 'https://jobs.example.com/jobs/1'
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel='msedge')
+        browser = pw.chromium.launch()
         yield browser
         browser.close()
 

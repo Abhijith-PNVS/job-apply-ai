@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "VEXLO main window uses narrow application commands.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

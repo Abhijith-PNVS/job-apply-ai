@@ -687,7 +687,7 @@ def test_revision_writer_also_retries_summary_and_skill_presentation(monkeypatch
 
 
 def test_presentation_rejects_logistics_and_prose_skills_but_allows_technical_hybrid_summary():
-    from job_apply.jd_resume import _presentation_issues
+    from job_apply.jd_resume import _is_application_constraint, _presentation_issues
 
     def issues_for(group: str) -> list[str]:
         content = ProposedContent(
@@ -698,6 +698,12 @@ def test_presentation_rejects_logistics_and_prose_skills_but_allows_technical_hy
     assert issues_for('Location & Work Authorization: eligible to work') == ['skills']
     assert issues_for('Frameworks: FastAPI and eager to learn') == ['skills']
     assert issues_for('Frameworks: FastAPI') == []
+    assert _is_application_constraint('Visa eligibility') is True
+    assert _is_application_constraint('Experience with Visa payment APIs') is False
+    ordinary = ProposedContent(
+        summary='Built services in Python, in addition to Java.',
+        skill_groups=['Languages: Python, Java'], roles=[])
+    assert _presentation_issues(ordinary) == []
 
 
 def test_application_logistics_do_not_become_scored_resume_requirements(monkeypatch):

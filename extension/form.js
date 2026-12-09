@@ -43,6 +43,10 @@ function applicationForm(command, payload) {
           form.getAttribute('aria-label'), form.action];
         for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
           if (p.localName === 'fieldset') context.push(p.querySelector(':scope > legend')?.textContent, p.getAttribute('aria-label'));
+          if (p.hasAttribute('aria-label')) context.push(p.getAttribute('aria-label'));
+          if (p.hasAttribute('aria-labelledby')) {
+            context.push(p.getAttribute('aria-labelledby').trim().split(/\s+/).map(id => document.getElementById(id)?.innerText || '').join(' ').trim());
+          }
         }
         if (context.some(s => s && sensitive.test(s))) continue;
         if (!(el instanceof HTMLInputElement) || el.hasAttribute('is') || el.hasAttribute('list') || el.multiple ||

@@ -65,8 +65,8 @@ function render(status) {
   statusLine.classList.toggle('on', status.enabled);
   statusLine.classList.toggle('off', !status.enabled);
   statusLine.textContent = status.supported
-    ? (status.enabled ? 'Setting ON — capture exclusion requested' : 'Setting OFF — window may appear in capture')
-    : 'Unsupported platform — capture exclusion unavailable';
+    ? (status.enabled ? 'Setting ON - capture exclusion requested' : 'Setting OFF - window may appear in capture')
+    : 'Unsupported platform - capture exclusion unavailable';
   platformLine.textContent = `Platform: ${status.platform}. This is a setting check, not a capture test.`;
 }
 
@@ -83,9 +83,9 @@ function renderShortcuts(shortcuts) {
   const label = (shortcut) => shortcuts.supported
     ? (shortcut.registered ? 'ready' : 'unavailable (key conflict or registration failed)')
     : 'Windows only';
-  visibilityShortcutLine.textContent = `${shortcuts.visibility.accelerator} — show/hide window: ${label(shortcuts.visibility)}`;
-  protectionShortcutLine.textContent = `${shortcuts.protection.accelerator} — toggle capture protection: ${label(shortcuts.protection)}`;
-  collapseShortcutLine.textContent = `${shortcuts.collapse.accelerator} — collapse/restore icon: ${label(shortcuts.collapse)}`;
+  visibilityShortcutLine.textContent = `${shortcuts.visibility.accelerator} - show/hide window: ${label(shortcuts.visibility)}`;
+  protectionShortcutLine.textContent = `${shortcuts.protection.accelerator} - toggle capture protection: ${label(shortcuts.protection)}`;
+  collapseShortcutLine.textContent = `${shortcuts.collapse.accelerator} - collapse/restore icon: ${label(shortcuts.collapse)}`;
   visibilityKey.textContent = shortcuts.visibility.accelerator;
   protectionKey.textContent = shortcuts.protection.accelerator;
   collapseKey.textContent = shortcuts.collapse.accelerator;
@@ -115,7 +115,7 @@ for (const button of shortcutKeys) {
       await stopRecording();
       recordingKey = button;
       saveShortcuts.disabled = true;
-      shortcutSaveStatus.textContent = 'Preparing to record…';
+      shortcutSaveStatus.textContent = 'Preparing to recordâ€¦';
       await window.captureProtection.setShortcutCapture(true);
       if (recordingKey === button) {
         shortcutSaveStatus.textContent = 'Press two modifiers and a letter, digit, or F-key. Escape cancels.';
@@ -198,7 +198,7 @@ collapseButton.addEventListener('click', async () => {
 shortcutForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   saveShortcuts.disabled = true;
-  shortcutSaveStatus.textContent = 'Saving shortcuts…';
+  shortcutSaveStatus.textContent = 'Saving shortcutsâ€¦';
   try {
     renderShortcuts(await window.captureProtection.setShortcuts({
       visibility: visibilityKey.textContent,

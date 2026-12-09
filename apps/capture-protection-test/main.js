@@ -55,8 +55,8 @@ function createWindow() {
     height: Math.min(900, workHeight),
     minWidth: 620,
     minHeight: 480,
-    title: 'ORBIT — Capture check',
-    icon: path.join(__dirname, 'assets', 'orbit-icon.png'),
+    title: 'VEXLO - Capture check',
+    icon: path.join(__dirname, 'assets', 'vexlo-mark.png'),
     backgroundColor: '#000000',
     ...windowOptionsFor(process.platform),
     webPreferences: {
