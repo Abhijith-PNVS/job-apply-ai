@@ -168,10 +168,10 @@ def create_app(
     store: SQLiteApplicationStore,
     profile_repository: CandidateProfileRepository | None = None,
     resume_generator: ResumeGenerator | None = None,
-    *, generation_timeout_seconds: float = 180, require_access_code: bool = False,
+    *, generation_timeout_seconds: float = 180,
 ) -> FastAPI:
     app = FastAPI(title="Job Apply AI")
-    app.state.local_session = install_local_session(app, require_access_code=require_access_code)
+    install_local_session(app)
     selections = JobSelections()
     app.include_router(create_import_router(selections))
     generator = resume_generator or OpenAIResumeGenerator()
@@ -317,15 +317,10 @@ def main() -> None:
     parser.add_argument("--profile", default="data/profile.json")
     parser.add_argument('--generation-timeout-seconds', type=float, default=180,
                         help='Total time allowed per generation (default: 180 seconds).')
-    parser.add_argument('--require-access-code', action='store_true',
-                        help='Require the one-time local Studio access code (off by default).')
     args = parser.parse_args()
     store = SQLiteApplicationStore(Path(args.database))
     profile = CandidateProfileRepository(Path(args.profile))
-    app = create_app(store, profile, generation_timeout_seconds=args.generation_timeout_seconds,
-                     require_access_code=args.require_access_code)
-    if args.require_access_code:
-        print('Resume Studio local access code:', app.state.local_session.issue_code(), flush=True)
+    app = create_app(store, profile, generation_timeout_seconds=args.generation_timeout_seconds)
     uvicorn.run(app, host="127.0.0.1", port=8765, proxy_headers=False)
 
 

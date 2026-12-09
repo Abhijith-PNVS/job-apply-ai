@@ -124,9 +124,6 @@ def test_dashboard_defaults_to_openai_source(tmp_path, monkeypatch) -> None:
     app = dashboard.create_app(store)
     origin = "http://127.0.0.1:8765"
     with TestClient(app, base_url=origin, headers={"Origin": origin}) as client:
-        session = client.get("/session")
-        assert session.status_code == 200
-        client.headers["X-CSRF-Token"] = session.json()["csrf_token"]
         response = client.post(
             "/api/generate",
             data={"resume_text": "r" * 40, "job_description": "j" * 40},

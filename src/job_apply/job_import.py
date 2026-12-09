@@ -1,4 +1,4 @@
-"""Exact public ATS posting imports and session-local, revisioned JD drafts."""
+"""Exact public ATS posting imports and process-local, revisioned JD drafts."""
 
 import asyncio
 import json
@@ -202,7 +202,7 @@ class _Edit(BaseModel):
 def _owner(request):
     owner = getattr(request.state, "session_id", None)
     if not isinstance(owner, str) or not owner:
-        raise HTTPException(403, "Local session required.")
+        raise HTTPException(403, "Local Studio request required.")
     return owner
 
 

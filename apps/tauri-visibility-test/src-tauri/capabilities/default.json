@@ -1,0 +1,9 @@
+{
+  "identifier": "main",
+  "description": "Only the test window can toggle capture protection.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-content-protected"
+  ]
+}

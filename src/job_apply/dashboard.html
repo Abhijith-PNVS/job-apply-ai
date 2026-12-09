@@ -41,12 +41,7 @@
     <section class="panel" aria-labelledby="brief-title">
       <div class="card-head"><h2 id="brief-title">Writing brief</h2><span class="label">01 / Input</span></div>
       <div id="error" class="error-banner" role="alert"></div>
-      <form id="login-form" hidden>
-        <label for="access-code">Studio access code (from the local launch terminal)</label>
-        <input id="access-code" type="password" required autocomplete="off">
-        <button class="button" type="submit">Unlock Studio</button>
-      </form>
-      <form id="generate-form" inert>
+      <form id="generate-form">
         <div class="studio-grid">
           <div class="input-pane">
             <img class="notebook" src="/assets/notebook.webp" width="880" height="587" alt="">
@@ -185,38 +180,12 @@
 
     let selectedJob = null;
     let operationId = null;
-    let csrfToken = '';
-    const loginForm = document.getElementById('login-form');
     const inputForm = document.getElementById('generate-form');
     const jd = document.getElementById('job-description');
     function showError(message) {
       const banner = document.getElementById('error');
       banner.textContent = message;
       banner.classList.add('visible');
-    }
-    async function session() {
-      const response = await fetch('/session');
-      loginForm.hidden = response.ok;
-      inputForm.inert = !response.ok;
-      csrfToken = response.ok ? (await response.json()).csrf_token : '';
-    }
-    loginForm.addEventListener('submit', async event => {
-      event.preventDefault();
-      try {
-        const response = await fetch('/session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({code:document.getElementById('access-code').value.trim()})});
-        if (!response.ok) throw new Error('Invalid or expired access code. Restart Studio for a new code.');
-        loginForm.reset();
-        await session();
-        document.getElementById('error').classList.remove('visible');
-      } catch (e) { showError(e.message); }
-    });
-    async function localRequest(path, options) {
-      const response = await fetch(path, {...options, headers:{...options.headers, 'X-CSRF-Token':csrfToken}});
-      if (response.status === 401 || response.status === 403) {
-        await session();
-        throw new Error('Studio access expired or was denied. Unlock Studio before retrying.');
-      }
-      return response;
     }
     function setSelection(job) {
       selectedJob = job;
@@ -229,13 +198,13 @@
       if (jd.value.trim() && !window.confirm('Replace the current job description with this posting?')) return;
       inputForm.inert = true;
       try {
-        const response = await localRequest('/api/jobs/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:document.getElementById('posting-url').value.trim()})});
+        const response = await fetch('/api/jobs/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:document.getElementById('posting-url').value.trim()})});
         const job = await response.json();
         if (!response.ok) throw new Error(typeof job.detail === 'string' ? job.detail : 'Import failed. Paste the JD instead.');
         setSelection(job);
         jd.value = job.description;
         document.getElementById('error').classList.remove('visible');
-      } catch(e) { showError(e.message); } finally { inputForm.inert = !csrfToken; }
+      } catch(e) { showError(e.message); } finally { inputForm.inert = false; }
     });
     const newGeneration = document.getElementById('new-generation');
     inputForm.addEventListener('input', () => { operationId = null; newGeneration.hidden = true; });
@@ -244,9 +213,6 @@
       operationId = null;
       inputForm.requestSubmit();
     });
-    inputForm.inert = true;
-    session().catch(() => showError('Cannot reach the local Studio server.'));
-
     async function generateResume(event) {
       event.preventDefault();
       const form = event.currentTarget;
@@ -272,7 +238,7 @@
         form.inert = true;
         if (selectedJob) {
           if (submittedJD !== selectedJob.description) {
-            const saved = await localRequest(`/api/jobs/${encodeURIComponent(selectedJob.job_id)}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:selectedJob.revision, description:submittedJD})});
+            const saved = await fetch(`/api/jobs/${encodeURIComponent(selectedJob.job_id)}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:selectedJob.revision, description:submittedJD})});
             if (!saved.ok) throw new Error('Could not save this posting revision. Your edits remain here; re-import or use manual text.');
             setSelection(await saved.json());
           }
@@ -283,7 +249,7 @@
         operationId ||= crypto.randomUUID();
         inputs.set('operation_id', operationId);
         newGeneration.hidden = true;
-        const response = await localRequest("/api/generate", { method: "POST", body: inputs });
+        const response = await fetch("/api/generate", { method: "POST", body: inputs });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
           newGeneration.hidden = response.headers.get('X-Studio-Generation-Status') !== 'stopped';
@@ -329,7 +295,7 @@
         error.classList.add("visible");
         status.textContent = error.textContent;
       } finally {
-        form.inert = !csrfToken;
+        form.inert = false;
         button.disabled = false;
         status.classList.remove("busy");
       }
@@ -369,7 +335,7 @@
       try {
         const format = button.dataset.format;
         const downloadStem = safeDownloadStem(document.getElementById('resume-output').dataset.downloadStem);
-        const response = await localRequest(`/api/download/${format}`,  {
+        const response = await fetch(`/api/download/${format}`,  {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ markdown: currentMarkdown, download_stem: downloadStem })

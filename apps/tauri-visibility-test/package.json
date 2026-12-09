@@ -1,0 +1,12 @@
+{
+  "name": "tauri-visibility-test",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "start": "tauri dev",
+    "selftest": "tauri dev -- -- --self-test"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

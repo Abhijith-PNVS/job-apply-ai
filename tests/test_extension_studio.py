@@ -73,12 +73,14 @@ def test_generation_identity_import_and_pdf_export(page):
     stem = 'Candidate_Python_Developer_2026-12-03'
     generation = {'result': {'resume_markdown': markdown}, 'plain_text': 'Displayed plain text',
                   'download_stem': stem}
-    page.route(STUDIO + 'session', lambda r: r.fulfill(json={'csrf_token': 'synthetic-token'}))
+    requests = []
+    page.on('request', lambda request: requests.append(request.url))
     page.route(STUDIO + 'api/generate', lambda r: r.fulfill(json=generation))
     page.route(STUDIO + 'assets/**', lambda r: r.fulfill(status=204))
 
     def export(route):
-        calls.append((route.request.method, route.request.headers.get('x-csrf-token'), route.request.post_data_json))
+        calls.append((route.request.method, route.request.headers.get('origin'),
+                      route.request.headers.get('x-csrf-token'), route.request.post_data_json))
         route.fulfill(content_type='application/pdf', body=pdf)
 
     page.route(STUDIO + 'api/download/pdf', export)
@@ -106,11 +108,11 @@ def test_generation_identity_import_and_pdf_export(page):
     assert page.evaluate('collectResume()') == {'text': markdown, 'base64': base64.b64encode(pdf).decode(),
         'sha256': hashlib.sha256(pdf).hexdigest(), 'name': f'{stem}.pdf', 'jdHash': fingerprint,
         'resultId': first}
-    assert calls == [('POST', 'synthetic-token', {'markdown': markdown, 'download_stem': stem})]
+    assert calls == [('POST', STUDIO.rstrip('/'), None, {'markdown': markdown, 'download_stem': stem})]
     with page.expect_download() as downloaded:
         page.locator('.download-resume[data-format="pdf"]').click()
     assert downloaded.value.suggested_filename == f'{stem}.pdf'
-    assert calls[-1] == ('POST', 'synthetic-token', {'markdown': markdown, 'download_stem': stem})
+    assert calls[-1] == ('POST', STUDIO.rstrip('/'), None, {'markdown': markdown, 'download_stem': stem})
     page.evaluate(submit)
     second = page.evaluate('studioResultId()')
     assert second and second != first
@@ -121,6 +123,7 @@ def test_generation_identity_import_and_pdf_export(page):
     with pytest.raises(Error, match='Generate a resume'):
         page.evaluate('collectResume()')
     assert len(calls) == 2
+    assert STUDIO + 'session' not in requests
 
 
 def test_studio_download_stem_rejects_unsafe_values(page):
@@ -131,20 +134,17 @@ def test_studio_download_stem_rejects_unsafe_values(page):
 
 
 @pytest.mark.parametrize('response,reason', [('oversize', 'exceeds 2 MiB'), ('invalid', 'Invalid Studio PDF'),
-                                            ('denied', 'Unlock local Studio')])
-def test_export_rejects_bad_or_oversize_stream_and_denied_session(page, response, reason):
-    load(page, STUDIO, '<form id="login-form" hidden></form><form id="generate-form"></form>'
+                                            ('forbidden', 'Studio PDF export failed')])
+def test_export_rejects_bad_or_oversize_stream_and_forbidden_response(page, response, reason):
+    load(page, STUDIO, '<form id="generate-form"></form>'
          f'<pre id="resume-output" data-result-id="id" data-jd-hash="{"a" * 64}" data-markdown="fixture"></pre>')
-    page.evaluate('''mode => {window.fetch = async path => {if(path === '/session')
-        return mode === 'denied' ? new Response('', {status:401}) : Response.json({csrf_token:'test'});
+    page.evaluate('''mode => {window.fetch = async path => {if(path !== '/api/download/pdf') throw Error('Unexpected request');
+        if(mode === 'forbidden') return new Response('', {status:403});
         return new Response(mode === 'oversize' ? new Uint8Array(2*1024*1024 + 1) : 'invalid',
             {headers:{'Content-Type':'application/pdf'}});};}''', response)
     with pytest.raises(Error, match=reason):
         page.evaluate('collectResume()')
-    page.evaluate('document.querySelector("#login-form").hidden = false')
+    page.evaluate('history.replaceState(null,"","/?other")')
     for call in ['studioResultId()', 'collectResume()', 'importPosting("text")']:
-        with pytest.raises(Error, match='unlock local Studio'):
+        with pytest.raises(Error, match='Open local Studio'):
             page.evaluate(call)
-    page.evaluate('document.querySelector("#login-form").hidden = true; history.replaceState(null,"","/?other")')
-    with pytest.raises(Error, match='unlock local Studio'):
-        page.evaluate('studioResultId()')

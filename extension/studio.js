@@ -91,8 +91,9 @@ function scanPosting() {
 }
 
 function importPosting(description, overwriteConfirmed = false) {
-  if (location.href !== 'http://127.0.0.1:8765/' || document.getElementById('login-form')?.hidden !== true ||
-      document.getElementById('generate-form')?.inert !== false) throw new Error('Open and unlock local Studio first.');
+  if (location.href !== 'http://127.0.0.1:8765/' || document.getElementById('generate-form')?.inert !== false) {
+    throw new Error('Open local Studio and wait for generation to finish.');
+  }
   const jd = document.getElementById('job-description');
   const detach = document.getElementById('detach-job');
   if (!jd || !detach || typeof description !== 'string') throw new Error('Cannot import the job description.');
@@ -106,17 +107,17 @@ function importPosting(description, overwriteConfirmed = false) {
 }
 
 function studioResultId() {
-  if (location.href !== 'http://127.0.0.1:8765/' || document.getElementById('login-form')?.hidden !== true ||
-      document.getElementById('generate-form')?.inert !== false) throw new Error('Open and unlock local Studio first.');
+  if (location.href !== 'http://127.0.0.1:8765/' || !document.getElementById('generate-form')) {
+    throw new Error('Open local Studio first.');
+  }
   return document.getElementById('resume-output')?.dataset.resultId || '';
 }
 
 async function collectResume() {
-  function unlocked() {
-    return location.href === 'http://127.0.0.1:8765/' && document.getElementById('login-form')?.hidden === true &&
-      document.getElementById('generate-form')?.inert === false;
+  function studioReady() {
+    return location.href === 'http://127.0.0.1:8765/' && !!document.getElementById('generate-form');
   }
-  if (!unlocked()) throw new Error('Open and unlock local Studio first.');
+  if (!studioReady()) throw new Error('Open local Studio first.');
   const output = document.getElementById('resume-output');
   const {markdown: text, jdHash, resultId, downloadStem} = output?.dataset || {};
   if (!text?.trim() || !/^[a-f0-9]{64}$/.test(jdHash) || !resultId) throw new Error('Generate a resume in Studio first.');
@@ -125,12 +126,8 @@ async function collectResume() {
   const stem = typeof downloadStem === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/.test(downloadStem)
     ? downloadStem : `Candidate_Resume_${day}`;
   const options = {credentials: 'same-origin', redirect: 'error', cache: 'no-store'};
-  const session = await fetch('/session', options);
-  if (!session.ok) throw new Error('Unlock local Studio first.');
-  const {csrf_token: token} = await session.json();
-  if (typeof token !== 'string' || !token) throw new Error('Unlock local Studio first.');
   const response = await fetch('/api/download/pdf', {...options, method: 'POST',
-    headers: {'Content-Type': 'application/json', 'X-CSRF-Token': token},
+    headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({markdown: text, download_stem: stem})});
   if (!response.ok || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/pdf' || !response.body) {
     throw new Error('Studio PDF export failed.');
@@ -158,7 +155,7 @@ async function collectResume() {
   const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
   let binary = '';
   for (let i = 0; i < size; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  if (!unlocked() || output.dataset.resultId !== resultId || output.dataset.downloadStem !== downloadStem) {
+  if (!studioReady() || output.dataset.resultId !== resultId || output.dataset.downloadStem !== downloadStem) {
     throw new Error('Studio result changed. Review again.');
   }
   return {text, base64: btoa(binary), sha256, name: `${stem}.pdf`, jdHash, resultId};

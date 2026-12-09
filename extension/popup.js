@@ -15,7 +15,7 @@ async function active() {
 }
 async function studio() {
   const tabs = (await chrome.tabs.query({url:'http://127.0.0.1/*'})).filter(tab => tab.url === STUDIO);
-  if (tabs.length !== 1) throw new Error('Keep exactly one local Studio tab open at 127.0.0.1:8765 and unlock it.');
+  if (tabs.length !== 1) throw new Error('Keep exactly one local Studio tab open at 127.0.0.1:8765.');
   return tabs[0];
 }
 async function digest(text) {

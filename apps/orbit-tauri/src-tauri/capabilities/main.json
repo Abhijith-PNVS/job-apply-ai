@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "ORBIT main window uses narrow application commands.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

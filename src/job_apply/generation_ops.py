@@ -72,10 +72,10 @@ class _Operation(Generic[T]):
 
 
 class GenerationOperations(Generic[T]):
-    """Share work within a session and retain terminal outcomes for a fixed TTL.
+    """Share work within this process and retain terminal outcomes for a fixed TTL.
 
-    Use opaque session IDs and payload digests, not raw inputs. Expiry or a
-    process restart ends the replay guarantee. Use one instance per event loop.
+    Use payload digests, not raw inputs. Expiry or a process restart ends the
+    replay guarantee. Use one instance per event loop.
     """
 
     def __init__(

@@ -17,3 +17,11 @@ data/
 output/
 outputs/
 .azure
+
+# App dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+target/
+apps/**/src-tauri/gen/

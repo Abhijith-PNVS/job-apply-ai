@@ -3,6 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 from fastapi.testclient import TestClient
 import pytest
@@ -14,7 +15,7 @@ from job_apply.browser import (
     FillPlan,
     FormField,
 )
-from job_apply.dashboard import _download_stem, _requested_download_stem, create_app
+from job_apply.dashboard import _download_stem, _requested_download_stem, create_app, main
 from job_apply.foundry_workflow import (
     HostedMatch,
     HostedMatchAnalysis,
@@ -39,11 +40,7 @@ from job_apply.storage import ApprovalRecord, SQLiteApplicationStore, export_app
 
 def _studio_client(app):
     origin = "http://127.0.0.1:8765"
-    client = TestClient(app, base_url=origin, headers={"Origin": origin})
-    session = client.get("/session")
-    assert session.status_code == 200
-    client.headers["X-CSRF-Token"] = session.json()["csrf_token"]
-    return client
+    return TestClient(app, base_url=origin, headers={"Origin": origin})
 
 
 class FakeResumeGenerator:
@@ -182,15 +179,20 @@ def test_browser_fill_requires_approval_for_exact_plan(tmp_path) -> None:
         raise AssertionError("A changed fill plan must invalidate approval.")
 
 
-def test_dashboard_access_code_can_be_opted_in(tmp_path) -> None:
-    store = SQLiteApplicationStore(tmp_path / "locked.db")
-    app = create_app(store, require_access_code=True)
-    origin = "http://127.0.0.1:8765"
-    client = TestClient(app, base_url=origin, headers={"Origin": origin})
-    assert client.get("/session").status_code == 401
-    code = app.state.local_session.issue_code()
-    assert client.post("/session", json={"code": code}).status_code == 204
-    assert client.get("/session").status_code == 200
+def test_dashboard_needs_no_studio_token(tmp_path) -> None:
+    store = SQLiteApplicationStore(tmp_path / "local.db")
+    client = _studio_client(create_app(store))
+    assert client.get('/api/metrics').status_code == 200
+    assert client.get('/session').status_code == 404
+    assert 'set-cookie' not in client.get('/').headers
+    store.close()
+
+
+def test_access_code_cli_flag_is_rejected(monkeypatch) -> None:
+    monkeypatch.setattr(sys, 'argv', ['job-apply-dashboard', '--require-access-code'])
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 2
 
 
 def test_dashboard_reports_only_confirmed_submissions(tmp_path) -> None:
@@ -341,6 +343,8 @@ def test_selected_posting_generation_replay_and_pdf(tmp_path, monkeypatch):
         result = client.post('/api/generate', data=form)
         assert result.status_code == 200
         assert client.post('/api/generate', data=form).json() == result.json()
+        with _studio_client(client.app) as other:
+            assert other.post('/api/generate', data=form).json() == result.json()
         assert client.post('/api/generate', data=dict(form, resume_text='b' * 45)).status_code == 409
         assert generator.calls == [('a' * 45, edited)]
         pdf = client.post('/api/download/pdf', json={'markdown': result.json()['result']['resume_markdown']})
